@@ -1,0 +1,13 @@
+[package]
+name = "Journal"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+dioxus = {version = "0.7.6", features = ["desktop"]}
+serde = {version = "1.0.228", features = ["derive"]}
+toml = "1.1.2+spec-1.1.0"
+chrono = "0.4.44"
+rfd = "0.17.2"
+dirs = "6.0.0"
+bitcode = "0.6.9"
