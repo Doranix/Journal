@@ -12,7 +12,7 @@ pub enum Language {
 
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
-pub struct Config {
+pub struct ExConfig {
     pub theme: SystemMode,
     pub language: Language,
     pub autosave: bool,
@@ -21,7 +21,7 @@ pub struct Config {
 }
 
 
-impl Default for Config {
+impl Default for ExConfig {
     fn default() -> Self{
         Self {
             theme: SystemMode::Night,
@@ -44,9 +44,9 @@ impl Default for Config {
 }
 
 
-impl Config {
+impl ExConfig {
     pub fn load() -> Self {
-        let default_config = Config::default();
+        let default_config = ExConfig::default();
 
         match fs::read_to_string(&default_config.config_path) {
             Ok(contents) => {
