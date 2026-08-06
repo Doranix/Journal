@@ -1,5 +1,5 @@
 use std::fs;
-use crate::UI::color::SystemMode;
+use crate::ui::color::SystemMode;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

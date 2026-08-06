@@ -1,0 +1,124 @@
+* {
+    box-sizing: border-box;
+}
+
+.window {
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    /* Використовуємо базовий градієнт для головного вікна */
+    background: var(--bg-base);
+}
+
+.head {
+    width: 100%;
+    height: 30px;
+    display: flex;
+    justify-content: space-between;
+    user-select: none;
+    background: var(--bg-surface);
+}
+
+.window-control-button {
+    width: 30px;
+    height: 100%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    border: none;
+    outline: none;
+    font-size: 16px;
+    background: transparent;
+    color: var(--txt-primary);
+}
+
+.controller-buttons-container {
+    display: flex;
+    justify-content: space-between;
+    width: 93px;
+}
+
+.title-and-icon {
+    display: flex;
+}
+
+.title-text {
+    margin-right: 15px;
+
+    /* Головний металевий текст замість звичайного білого */
+    color: var(--txt-primary);
+}
+
+.drag-zone {
+    height: 100%;
+    width: 100%;
+    display: flex;
+    flex: 1;
+    justify-content: center;
+    align-items: center;
+}
+
+.button-profile {
+    font-size: 42px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    border: none;
+    background: transparent;
+
+    /* Головний металевий текст для іконки профілю */
+    color: var(--txt-primary);
+}
+
+.hoverable {
+    position: relative;
+    cursor: pointer;
+}
+
+.hoverable::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+
+    /* Змінні вже є градієнтами, тому ми просто їх підставляємо */
+    background-image:
+            linear-gradient(var(--border-main), var(--border-main)),
+            linear-gradient(var(--border-main), var(--border-main)),
+            linear-gradient(var(--border-main), var(--border-main)),
+            linear-gradient(var(--border-main), var(--border-main)),
+            linear-gradient(var(--border-main), var(--border-main)),
+            linear-gradient(var(--border-main), var(--border-main)),
+            linear-gradient(var(--border-main), var(--border-main)),
+            linear-gradient(var(--border-main), var(--border-main));
+
+    background-size:
+            20% 3px,
+            20% 3px,
+            20% 3px,
+            20% 3px,
+            3px 20%,
+            3px 20%,
+            3px 20%,
+            3px 20%;
+
+    background-position:
+            top left,
+            top right,
+            bottom left,
+            bottom right,
+            left top,
+            left bottom,
+            right top,
+            right bottom;
+
+    background-repeat: no-repeat;
+
+    opacity: 0;
+    transition: opacity 0.2s ease-in-out;
+}
+
+.hoverable:hover::after {
+    opacity: 1;
+}

@@ -39,7 +39,7 @@ impl Date {
     }
     
     pub fn get_date (&self) -> String {
-        format!("{}.{}.{}.{}", self.year, self.month, self.day, self.hour)
+        format!("{}-{}-{} {}:{}", self.year, self.month, self.day, self.hour, self.minute)
     }
 }
 

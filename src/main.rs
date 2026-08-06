@@ -1,11 +1,7 @@
-pub mod Core;
-pub mod Data;
-pub mod UI;
+pub mod core;
+pub mod data;
+pub mod ui;
 
-use UI::window;
+use ui::window;
 
-fn main() {
-    let window = window::ExWindow::new();
-
-    window.run();
-}
+fn main() { window::ExWindow::new().run() }

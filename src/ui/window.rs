@@ -1,10 +1,27 @@
 use chrono::Local;
-use dioxus::desktop::{window, Config, LogicalSize, WindowBuilder};
+use dioxus::desktop::{window, Config, LogicalSize, WindowBuilder, tao::window::Icon};
 use dioxus::prelude::*;
-use crate::UI::color::ThemeSlot;
-use crate::Core::configuration::ExConfig;
-use crate::Core::entry::Entry;
-use crate::Core::journal::Journal;
+use image::ImageFormat;
+use crate::ui::color::{SystemMode, ThemeSlot};
+use crate::core::configuration::ExConfig;
+use crate::core::entry::Entry;
+use crate::core::journal::Journal;
+
+
+fn load_window_icon() -> Icon {
+    let image_bytes = include_bytes!("../data/assets/Journal_Icon.png");
+
+    let image = image::load_from_memory_with_format(image_bytes, ImageFormat::Png)
+        .expect("Failed to load window icon")
+        .into_rgba8();
+
+    let (width, height) = image.dimensions();
+    let rgba = image.into_raw();
+
+    // Створюємо об'єкт іконки для операційної системи
+    Icon::from_rgba(rgba, width, height).expect("Failed to build window icon")
+}
+
 
 pub struct ExWindow {
     width: u32,
@@ -22,20 +39,26 @@ impl ExWindow {
     }
 
     pub fn run(&self) {
-        let config_theme = &ExConfig::load().theme;
+        let mut conf = ExConfig::load();
+
+        conf.theme = SystemMode::Morning;
 
         // Визначення змінних під кольори
-        let text_main_color       = ThemeSlot::TextMain.hex(config_theme);
-        let border_color          = ThemeSlot::Border.hex(config_theme);
-        let background_color      = ThemeSlot::Background.hex(config_theme);
-        let sidebar_surface_color = ThemeSlot::SidebarSurface.hex(config_theme);
-        let surface_color         = ThemeSlot::Surface.hex(config_theme);
-        let surface_color_hover   = ThemeSlot::SurfaceHover.hex(config_theme);
-        let text_muted_color      = ThemeSlot::TextMuted.hex(config_theme);
-        let text_on_accent_color  = ThemeSlot::TextOnAccent.hex(config_theme);
-        let accent_color          = ThemeSlot::Accent.hex(config_theme);
-        let accent_hover_color    = ThemeSlot::AccentHover.hex(config_theme);
-        let critical_alert_color  = ThemeSlot::CriticalAlert.hex(config_theme);
+        let bg_base        = ThemeSlot::BackgroundBase.as_css_style(&conf.theme);
+        let bg_surface     = ThemeSlot::BackgroundSurface.as_css_style(&conf.theme);
+        let bg_element     = ThemeSlot::BackgroundElement.as_css_style(&conf.theme);
+        let btn_bg_base    = ThemeSlot::ButtonBackgroundBase.as_css_style(&conf.theme);
+        let btn_bg_active  = ThemeSlot::ButtonBackgroundActive.as_css_style(&conf.theme);
+        let btn_bg_hover   = ThemeSlot::ButtonBackgroundHover.as_css_style(&conf.theme);
+        let border_subtle  = ThemeSlot::BorderSubtle.as_css_style(&conf.theme);
+        let border_main    = ThemeSlot::BorderMain.as_css_style(&conf.theme);
+        let border_bevel   = ThemeSlot::BorderBevel.as_css_style(&conf.theme);
+        let txt_primary    = ThemeSlot::TextPrimary.as_css_style(&conf.theme);
+        let txt_secondary  = ThemeSlot::TextSecondary.as_css_style(&conf.theme);
+        let txt_inverse    = ThemeSlot::TextInverse.as_css_style(&conf.theme);
+        let status_success = ThemeSlot::StatusSuccess.as_css_style(&conf.theme);
+        let status_warning = ThemeSlot::StatusWarning.as_css_style(&conf.theme);
+        let status_error   = ThemeSlot::StatusError.as_css_style(&conf.theme);
 
         let window_setup = WindowBuilder::new()
             .with_title(self.title.clone())
@@ -43,7 +66,7 @@ impl ExWindow {
             .with_resizable(true)
             .with_decorations(false)
             .with_transparent(true)
-            .with_window_icon(None);
+            .with_window_icon(Some(load_window_icon()));
 
         let head_styles = format!(r#"
             <style>
@@ -58,17 +81,21 @@ impl ExWindow {
 
             <style>
                 :root {{
-                    --text-main-color: {text_main_color};
-                    --border-color: {border_color};
-                    --background-color: {background_color};
-                    --sidebar-surface-color: {sidebar_surface_color};
-                    --surface-color: {surface_color};
-                    --surface-color-hover: {surface_color_hover};
-                    --text-muted-color: {text_muted_color};
-                    --text-on-accent-color: {text_on_accent_color};
-                    --accent-color: {accent_color};
-                    --accent-color-hover: {accent_hover_color};
-                    --critical-alert-color: {critical_alert_color};
+                    --bg-base: {bg_base};
+                    --bg-surface: {bg_surface};
+                    --bg-element: {bg_element};
+                    --btn-bg-base: {btn_bg_base};
+                    --btn-bg-active: {btn_bg_active};
+                    --btn-bg-hover: {btn_bg_hover};
+                    --border-subtle: {border_subtle};
+                    --border-main: {border_main};
+                    --border-bevel: {border_bevel};
+                    --txt-primary: {txt_primary};
+                    --txt-secondary: {txt_secondary};
+                    --txt-inverse: {txt_inverse};
+                    --status-success: {status_success};
+                    --status-warning: {status_warning};
+                    --status_error: {status_error};
                 }}
             </style>
 
@@ -94,11 +121,15 @@ fn WindowHead() -> Element {
     rsx! {
         div {
             class: "head",
-            style: "background: var(--surface-color);",
 
             button {
-                class: "button-profile",
-                "✦"
+                class: "button-profile hoverable",
+
+                img {
+                    class: "compact-img",
+                    src: asset!("../data/assets/Profile_Icon.png"),
+                    alt: "Profile"
+                }
             }
 
             div {
@@ -113,14 +144,10 @@ fn WindowHead() -> Element {
                         "{title}"
                     }
 
-                    svg {
-                        class: "icon",
-                        xmlns: "http://www.w3.org/2000/svg",
-                        width: 20,
-                        height: 20,
-                        fill: "#b6df26",
-                        view_box: "0 0 256 256",
-                        path { d: "M184,112a8,8,0,0,1-8,8H112a8,8,0,0,1,0-16h64A8,8,0,0,1,184,112Zm-8,24H112a8,8,0,0,0,0,16h64a8,8,0,0,0,0-16Zm48-88V208a16,16,0,0,1-16,16H48a16,16,0,0,1-16-16V48A16,16,0,0,1,48,32H208A16,16,0,0,1,224,48ZM48,208H72V48H48Zm160,0V48H88V208H208Z" }
+                    img {
+                        class: "compact-img",
+                        src: asset!("../data/assets/Journal_Icon.png"),
+                        alt: "Diary"
                     }
                 }
             }
@@ -129,13 +156,13 @@ fn WindowHead() -> Element {
                 class: "controller-buttons-container",
 
                 button {
-                    class: "window-control-button",
+                    class: "window-control-button hoverable",
                     onclick: |_| { window().set_minimized(true); },
                     "▁"
                 }
 
                 button {
-                    class: "window-control-button",
+                    class: "window-control-button hoverable",
                     onclick: move |_| {
                         let state = !is_window_maximized();
                         window().set_maximized(state);
@@ -145,7 +172,7 @@ fn WindowHead() -> Element {
                 }
 
                 button {
-                    class: "window-control-button",
+                    class: "window-control-button hoverable",
                     onclick: |_| { window().close(); },
                     "✖"
                 }
@@ -161,6 +188,8 @@ fn WindowLayout() -> Element {
     let mut search_query = use_signal(String::new);
     let config = use_signal(ExConfig::load);
     let mut edit_mode = use_signal(|| false);
+    let mut is_expanded = use_signal(|| false);
+
 
     // Безопасна синхронізація автозбереження через реактивний ефект
     use_effect(move || {
@@ -201,44 +230,58 @@ fn WindowLayout() -> Element {
                 div {
                     class: "header-layout",
 
-                    div {
-                        class: "controls",
 
-                        button {
-                            class: "control-button",
-                            onclick: move |_| {
-                                let id = journal.write().add_entry(
-                                    format!("{}", Local::now().format("%d-%m-%Y")),
-                                    String::new()
-                                );
-                                selected_id.set(Some(id));
-                                edit_mode.set(true);
-                            },
+                    button {
+                        class: "control-button-add-entry hoverable",
+                        onclick: move |_| {
+                            let id = journal.write().add_entry(
+                                format!("{}", Local::now().format("%-Y-%-m-%-d %H:%M")),
+                                String::new()
+                            );
+                            selected_id.set(Some(id));
+                            edit_mode.set(true);
+                        },
 
-                            svg {
-                                width: "24",
-                                height: "24",
-                                view_box: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                stroke_width: "2",
-                                stroke_linecap: "round",
-                                stroke_linejoin: "round",
-                                class: "icon-add",
-                                line { x1: "12", y1: "5", x2: "12", y2: "19" }
-                                line { x1: "5", y1: "12", x2: "19", y2: "12" }
-                            }
+                        img {
+                            class: "compact-img",
+                            src: asset!("../data/assets/Button_Add.png"),
+                            alt: "Add Entry"
                         }
+
+                        span {
+                            class: "primary-text",
+                            "Додати новий запис"
+                        }
+
                     }
 
-                    div { class: "short-info-field" }
-
                     div {
-                        class: "search-field",
+                        class: if is_expanded() { "search-container expanded" } else { "search-container" },
+
+                        label {
+                            class: "search-icon-btn",
+                            "for": "main-search-input",
+                            onclick: move |_| is_expanded.toggle(),
+
+                            img {
+                                class: "compact-img",
+                                src: asset!("../data/assets/Search_Icon.png"),
+                                alt: "Search"
+                            }
+                        },
+
                         input {
-                            placeholder: "🔍 пошук. . . ",
+                            id: "main-search-input",
+                            class: "search-field",
+                            placeholder: "Пошук. . . ",
                             value: "{search_query}",
-                            oninput: move |evt| search_query.set(evt.value())
+                            oninput: move |evt| search_query.set(evt.value()),
+                            onkeydown: move |evt| {
+                                if evt.key() == Key::Escape {
+                                    is_expanded.set(false);
+                                }
+                            },
+                            onfocusout: move |_| is_expanded.set(false)
                         }
                     }
                 }
@@ -322,7 +365,7 @@ fn EntryCard(entry: Entry, selected: bool, onclick: EventHandler<()>) -> Element
 
     rsx! {
         div {
-            class: "{card_class}",
+            class: "{card_class} hoverable",
             onclick: move |_| onclick.call(()),
 
             div {
@@ -330,9 +373,13 @@ fn EntryCard(entry: Entry, selected: bool, onclick: EventHandler<()>) -> Element
                 "{entry.title}"
             }
 
-            div {
-                class: "entry_date",
-                "{entry.date.get_date()}"
+            if entry.title != entry.date.get_date() {
+
+                div {
+                    class: "entry_date",
+                    "{entry.date.get_date()}"
+                }
+
             }
 
             if !entry.content.is_empty() {
@@ -356,6 +403,8 @@ fn EntryEditor(
 ) -> Element {
     let mut title = use_signal(|| entry.title.clone());
     let mut content = use_signal(|| entry.content.clone());
+    let mut is_expanded = use_signal(|| false);
+
 
     // Оновлення сигналів при зміні вибраного запису через key або стріми
     use_effect(use_reactive((&entry.title, &entry.content), move |(t, c)| {
@@ -375,67 +424,46 @@ fn EntryEditor(
 
                     if edit_mode {
                         button {
-                            class: "control-button",
+                            class: "control-button hoverable",
                             onclick: move |_| on_save.call((title(), content())),
-                            "💾"
+
+                            img {
+                                class: "control-button-img",
+                                src: asset!("../data/assets/Save_Button.png"),
+                                alt: "Save Entry"
+                            }
                         }
 
                         button {
-                            class: "control-button",
+                            class: "control-button hoverable",
                             onclick: move |_| on_cancel.call(()),
 
-                            svg {
-                                width: "24",
-                                height: "24",
-                                view_box: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                stroke_width: "2",
-                                stroke_linecap: "round",
-                                stroke_linejoin: "round",
-                                class: "icon-undo",
-                                polyline { points: "1 4 1 10 7 10" }
-                                path { d: "M3.51 15a9 9 0 1 0 2.13-9.36L1 10" }
+                            img {
+                                class: "control-button-img",
+                                src: asset!("../data/assets/Cancel_Button.png"),
+                                alt: "Cancel"
                             }
                         }
                     } else {
                         button {
-                            class: "control-button",
+                            class: "control-button hoverable",
                             onclick: move |_| on_update.call(()),
 
-                            svg {
-                                width: "24",
-                                height: "24",
-                                view_box: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                stroke_width: "2",
-                                stroke_linecap: "round",
-                                stroke_linejoin: "round",
-                                class: "icon-edit",
-                                path { d: "M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" }
-                                path { d: "M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z" }
+                            img {
+                                class: "control-button-img",
+                                src: asset!("../data/assets/Edit_Button.png"),
+                                alt: "Edit this entry"
                             }
                         }
 
                         button {
-                            class: "control-button",
+                            class: "control-button hoverable",
                             onclick: move |_| on_delete.call(()),
 
-                            svg {
-                                width: "24",
-                                height: "24",
-                                view_box: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                stroke_width: "2",
-                                stroke_linecap: "round",
-                                stroke_linejoin: "round",
-                                class: "icon-delete",
-                                polyline { points: "3 6 5 6 21 6" }
-                                path { d: "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" }
-                                line { x1: "10", y1: "11", x2: "10", y2: "17" }
-                                line { x1: "14", y1: "14", x2: "14", y2: "17" }
+                            img {
+                                class: "control-button-img",
+                                src: asset!("../data/assets/Delete_Button.png"),
+                                alt: "Delete Entry"
                             }
                         }
                     }

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 use bitcode::{Decode, Encode};
-use crate::Core::entry::{Date, Entry};
+use crate::core::entry::{Date, Entry};
 
 #[derive(Clone, Encode, Decode)]
 pub struct Journal {
