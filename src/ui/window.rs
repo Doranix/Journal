@@ -1,5 +1,6 @@
 use chrono::Local;
 use dioxus::desktop::{window, Config, LogicalSize, WindowBuilder, tao::window::Icon};
+use dioxus::desktop::tao::event::DeviceEvent::Button;
 use dioxus::prelude::*;
 use image::ImageFormat;
 use crate::ui::color::{SystemMode, ThemeSlot};
@@ -41,7 +42,7 @@ impl ExWindow {
     pub fn run(&self) {
         let mut conf = ExConfig::load();
 
-        conf.theme = SystemMode::Morning;
+        conf.theme = SystemMode::Evening;
 
         // Визначення змінних під кольори
         let bg_base        = ThemeSlot::BackgroundBase.as_css_style(&conf.theme);
@@ -116,6 +117,8 @@ impl ExWindow {
 #[component]
 fn WindowHead() -> Element {
     let mut is_window_maximized = use_signal(|| false);
+    let mut is_profile_opened = use_signal(|| false);
+    let mut is_config_opened = use_signal(|| false);
     let title = window().title();
 
     rsx! {
@@ -124,6 +127,7 @@ fn WindowHead() -> Element {
 
             button {
                 class: "button-profile hoverable",
+                onclick: move |_| is_profile_opened.toggle(),
 
                 img {
                     class: "compact-img",
@@ -176,6 +180,14 @@ fn WindowHead() -> Element {
                     onclick: |_| { window().close(); },
                     "✖"
                 }
+            }
+
+            if is_profile_opened() {
+                Profile { is_config_opened: is_config_opened }
+            }
+
+            if is_config_opened() {
+                Configuration {}
             }
         }
     }
@@ -506,6 +518,51 @@ fn EntryEditor(
                     }
                 }
             }
+        }
+    }
+}
+
+
+#[component]
+fn Profile (is_config_opened: Signal<bool>) -> Element {
+    rsx! {
+        div {
+            class: "profile-popup",
+
+            button {
+                class: "profile-button hoverable",
+                onclick: move |_| is_config_opened.toggle(),
+                img {},
+                "Налаштування"
+            }
+
+            button {
+                class: "profile-button hoverable",
+                img {},
+                "Імпорт"
+            }
+
+            button {
+                class: "profile-button hoverable",
+                img {},
+                "Експорт"
+            }
+
+            button {
+                class: "profile-button hoverable",
+                img {},
+                "Про програму"
+            }
+        }
+    }
+}
+
+
+#[component]
+fn Configuration () -> Element {
+    rsx! {
+        div {
+            id: "configuration"
         }
     }
 }

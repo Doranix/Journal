@@ -122,3 +122,40 @@
 .hoverable:hover::after {
     opacity: 1;
 }
+
+.profile-popup {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    z-index: 999;
+    top: 30px;
+    left: 8px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-main);
+    gap: 15px;
+    padding: 30px;
+}
+
+.profile-button {
+    background: var(--btn-bg-base);
+    color: var(--txt-primary);
+}
+
+.profile-button:hover {
+    background: var(--btn-bg-hover);
+}
+
+.profile-button:active {
+    background: var(--btn-bg-active);
+}
+
+#configuration {
+    background: var(--bg-element);
+    position: absolute;
+    top: 10%;
+    left: 10%;
+    width: 80%;
+    height: 80%;
+    border: 1px solid var(--border-bevel);
+    z-index: 1000;
+}
