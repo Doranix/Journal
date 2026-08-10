@@ -1,14 +1,7 @@
 use std::fs;
 use crate::ui::color::SystemMode;
+use crate::core::i18n::*;
 use serde::{Deserialize, Serialize};
-
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub enum Language {
-    Polish,
-    English,
-    Ukrainian,
-    Russian
-}
 
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
@@ -16,7 +9,7 @@ pub struct ExConfig {
     pub theme: SystemMode,
     pub language: Language,
     pub autosave: bool,
-    pub auto_save_sec: u32,
+    pub auto_save_sec: u64,
     pub config_path: String,
 }
 
@@ -25,7 +18,7 @@ impl Default for ExConfig {
     fn default() -> Self{
         Self {
             theme: SystemMode::Night,
-            language: Language::Ukrainian,
+            language: Language::Pl,
             autosave: false,
             auto_save_sec: 0,
             config_path: {

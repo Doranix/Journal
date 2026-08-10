@@ -1,0 +1,176 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Language {
+    Uk,
+    En,
+    Pl,
+}
+
+impl Default for Language {
+    fn default() -> Self {
+        Language::Uk
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum I18n {
+    // 1. Заголовки
+    AppTitle,
+    SidebarTitle,
+
+    // 2. Елементи управління (Кнопки та меню)
+    BtnAddEntry,
+    BtnSettings,
+    BtnImport,
+    BtnExport,
+    BtnAbout,
+
+    // 3. Підказки (Placeholders)
+    PlaceholderSearch,
+    PlaceholderTitle,
+    PlaceholderContent,
+
+    // 4. Повідомлення та порожні стани
+    MsgNoEntries,
+    MsgNotFound,
+    MsgSelectOrCreate,
+    MsgEntryEmpty,
+
+    // 5. Альтернативні тексти (Alt Attributes)
+    AltProfile,
+    AltDiary,
+    AltAddEntry,
+    AltSearch,
+    AltSaveEntry,
+    AltCancel,
+    AltEditEntry,
+    AltDeleteEntry,
+}
+
+impl I18n {
+    /// Отримує переклад для заданої мови
+    pub fn tr(&self, lang: Language) -> &'static str {
+        match self {
+            // --- ЗАГОЛОВКИ ---
+            I18n::AppTitle => match lang {
+                Language::Uk => "Щоденник",
+                Language::En => "Journal",
+                Language::Pl => "Dziennik",
+            },
+            I18n::SidebarTitle => match lang {
+                Language::Uk => "Записи",
+                Language::En => "Entries",
+                Language::Pl => "Wpisy",
+            },
+
+            // --- КНОПКИ ---
+            I18n::BtnAddEntry => match lang {
+                Language::Uk => "Додати новий запис",
+                Language::En => "Add new entry",
+                Language::Pl => "Dodaj nowy wpis",
+            },
+            I18n::BtnSettings => match lang {
+                Language::Uk => "Налаштування",
+                Language::En => "Settings",
+                Language::Pl => "Ustawienia",
+            },
+            I18n::BtnImport => match lang {
+                Language::Uk => "Імпорт",
+                Language::En => "Import",
+                Language::Pl => "Import",
+            },
+            I18n::BtnExport => match lang {
+                Language::Uk => "Експорт",
+                Language::En => "Export",
+                Language::Pl => "Eksport",
+            },
+            I18n::BtnAbout => match lang {
+                Language::Uk => "Про програму",
+                Language::En => "About",
+                Language::Pl => "O programie",
+            },
+
+            // --- ПІДКАЗКИ ---
+            I18n::PlaceholderSearch => match lang {
+                Language::Uk => "Пошук. . . ",
+                Language::En => "Search. . . ",
+                Language::Pl => "Szukaj. . . ",
+            },
+            I18n::PlaceholderTitle => match lang {
+                Language::Uk => "Заголовок... ",
+                Language::En => "Title... ",
+                Language::Pl => "Tytuł... ",
+            },
+            I18n::PlaceholderContent => match lang {
+                Language::Uk => "Почніть писати. . . ",
+                Language::En => "Start writing. . . ",
+                Language::Pl => "Zacznij pisać. . . ",
+            },
+
+            // --- ПОВІДОМЛЕННЯ ---
+            I18n::MsgNoEntries => match lang {
+                Language::Uk => "Немає записів",
+                Language::En => "No entries",
+                Language::Pl => "Brak wpisów",
+            },
+            I18n::MsgNotFound => match lang {
+                Language::Uk => "Нічого не знайдено",
+                Language::En => "Nothing found",
+                Language::Pl => "Nic nie znaleziono",
+            },
+            I18n::MsgSelectOrCreate => match lang {
+                Language::Uk => "Оберіть запис або створіть новий",
+                Language::En => "Select an entry or create a new one",
+                Language::Pl => "Wybierz wpis lub utwórz nowy",
+            },
+            I18n::MsgEntryEmpty => match lang {
+                Language::Uk => "Цей запис порожній. Натисніть \"Редагувати\", щоб додати текст.",
+                Language::En => "This entry is empty. Click \"Edit\" to add text.",
+                Language::Pl => "Ten wpis jest pusty. Kliknij \"Edytuj\", aby dodać tekst.",
+            },
+
+            // --- ALT ТЕКСТИ ---
+            I18n::AltProfile => match lang {
+                Language::Uk => "Профіль",
+                Language::En => "Profile",
+                Language::Pl => "Profil",
+            },
+            I18n::AltDiary => match lang {
+                Language::Uk => "Щоденник",
+                Language::En => "Diary",
+                Language::Pl => "Dziennik",
+            },
+            I18n::AltAddEntry => match lang {
+                Language::Uk => "Додати запис",
+                Language::En => "Add Entry",
+                Language::Pl => "Dodaj wpis",
+            },
+            I18n::AltSearch => match lang {
+                Language::Uk => "Пошук",
+                Language::En => "Search",
+                Language::Pl => "Szukaj",
+            },
+            I18n::AltSaveEntry => match lang {
+                Language::Uk => "Зберегти запис",
+                Language::En => "Save Entry",
+                Language::Pl => "Zapisz wpis",
+            },
+            I18n::AltCancel => match lang {
+                Language::Uk => "Скасувати",
+                Language::En => "Cancel",
+                Language::Pl => "Anuluj",
+            },
+            I18n::AltEditEntry => match lang {
+                Language::Uk => "Редагувати запис",
+                Language::En => "Edit this entry",
+                Language::Pl => "Edytuj ten wpis",
+            },
+            I18n::AltDeleteEntry => match lang {
+                Language::Uk => "Видалити запис",
+                Language::En => "Delete Entry",
+                Language::Pl => "Usuń wpis",
+            },
+        }
+    }
+}

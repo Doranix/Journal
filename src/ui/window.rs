@@ -7,6 +7,9 @@ use crate::ui::color::{SystemMode, ThemeSlot};
 use crate::core::configuration::ExConfig;
 use crate::core::entry::Entry;
 use crate::core::journal::Journal;
+use crate::core::i18n::*;
+use tokio::time::sleep;
+use std::time::Duration;
 
 
 fn load_window_icon() -> Icon {
@@ -198,18 +201,23 @@ fn WindowLayout() -> Element {
     let mut journal = use_signal(Journal::load);
     let mut selected_id = use_signal(|| None::<u64>);
     let mut search_query = use_signal(String::new);
-    let config = use_signal(ExConfig::load);
     let mut edit_mode = use_signal(|| false);
     let mut is_expanded = use_signal(|| false);
+    let conf = ExConfig::load();
 
+    // Фонова задача для автозбереження
+    use_coroutine(move |_: UnboundedReceiver<()>| async move {
+        loop {
+            // Засинаємо на 60 секунд (інтервал автозбереження)
+            sleep(Duration::from_secs(conf.auto_save_sec)).await;
 
-    // Безопасна синхронізація автозбереження через реактивний ефект
-    use_effect(move || {
-        let is_autosave = config.read().autosave;
-        if is_autosave {
-            journal.read().save();
+            // Прокидаємось, перевіряємо налаштування і зберігаємо
+            if conf.autosave {
+                journal.read().save();
+            }
         }
     });
+
 
     let filtered_entries = use_memo(move || {
         let query = search_query().to_lowercase();
@@ -262,7 +270,7 @@ fn WindowLayout() -> Element {
 
                         span {
                             class: "primary-text",
-                            "Додати новий запис"
+                            {I18n::BtnAddEntry.tr(conf.language)}
                         }
 
                     }
@@ -285,7 +293,7 @@ fn WindowLayout() -> Element {
                         input {
                             id: "main-search-input",
                             class: "search-field",
-                            placeholder: "Пошук. . . ",
+                            placeholder: {I18n::PlaceholderSearch.tr(conf.language)},
                             value: "{search_query}",
                             oninput: move |evt| search_query.set(evt.value()),
                             onkeydown: move |evt| {
@@ -306,7 +314,7 @@ fn WindowLayout() -> Element {
 
                         h2 {
                             class: "sidebar-title",
-                            "Записи"
+                            {I18n::SidebarTitle.tr(conf.language)}
                         }
 
                         for entry in filtered_entries() {
@@ -325,9 +333,9 @@ fn WindowLayout() -> Element {
                             div {
                                 class: "filtered_empty",
                                 if search_query().is_empty() {
-                                    "Немає записів"
+                                    {I18n::MsgNoEntries.tr(conf.language)}
                                 } else {
-                                    "Нічого не знайдено"
+                                    {I18n::MsgNotFound.tr(conf.language)}
                                 }
                             }
                         }
@@ -360,7 +368,7 @@ fn WindowLayout() -> Element {
                         } else {
                             div {
                                 class: "work-region-text",
-                                "Оберіть запис або створіть новий"
+                                {I18n::MsgSelectOrCreate.tr(conf.language)}
                             }
                         }
                     }
@@ -416,6 +424,7 @@ fn EntryEditor(
     let mut title = use_signal(|| entry.title.clone());
     let mut content = use_signal(|| entry.content.clone());
     let mut is_expanded = use_signal(|| false);
+    let conf = ExConfig::load();
 
 
     // Оновлення сигналів при зміні вибраного запису через key або стріми
@@ -442,7 +451,7 @@ fn EntryEditor(
                             img {
                                 class: "control-button-img",
                                 src: asset!("../data/assets/Save_Button.png"),
-                                alt: "Save Entry"
+                                alt: {I18n::AltSaveEntry.tr(conf.language)}
                             }
                         }
 
@@ -453,7 +462,7 @@ fn EntryEditor(
                             img {
                                 class: "control-button-img",
                                 src: asset!("../data/assets/Cancel_Button.png"),
-                                alt: "Cancel"
+                                alt: {I18n::AltCancel.tr(conf.language)}
                             }
                         }
                     } else {
@@ -464,7 +473,7 @@ fn EntryEditor(
                             img {
                                 class: "control-button-img",
                                 src: asset!("../data/assets/Edit_Button.png"),
-                                alt: "Edit this entry"
+                                alt: {I18n::AltEditEntry.tr(conf.language)}
                             }
                         }
 
@@ -475,7 +484,7 @@ fn EntryEditor(
                             img {
                                 class: "control-button-img",
                                 src: asset!("../data/assets/Delete_Button.png"),
-                                alt: "Delete Entry"
+                                alt: {I18n::AltDeleteEntry.tr(conf.language)}
                             }
                         }
                     }
@@ -489,14 +498,14 @@ fn EntryEditor(
                     input {
                         class: "editor-title-input",
                         value: "{title}",
-                        placeholder: "Заголовок... ",
+                        placeholder: {I18n::PlaceholderTitle.tr(conf.language)},
                         oninput: move |evt| title.set(evt.value())
                     }
 
                     textarea {
                         class: "editor-content-input",
                         value: "{content}",
-                        placeholder: "Почніть писати. . . ",
+                        placeholder: {I18n::PlaceholderContent.tr(conf.language)},
                         oninput: move |evt| content.set(evt.value())
                     }
                 } else {
@@ -513,7 +522,7 @@ fn EntryEditor(
                     if entry.content.is_empty() {
                         div {
                             class: "entry-content-empty",
-                            "Цей запис порожній. Натисніть \"Редагувати\", щоб додати текст."
+                            {I18n::MsgEntryEmpty.tr(conf.language)}
                         }
                     }
                 }
@@ -525,6 +534,8 @@ fn EntryEditor(
 
 #[component]
 fn Profile (is_config_opened: Signal<bool>) -> Element {
+    let conf = ExConfig::load();
+
     rsx! {
         div {
             class: "profile-popup",
@@ -533,25 +544,25 @@ fn Profile (is_config_opened: Signal<bool>) -> Element {
                 class: "profile-button hoverable",
                 onclick: move |_| is_config_opened.toggle(),
                 img {},
-                "Налаштування"
+                {I18n::BtnSettings.tr(conf.language)}
             }
 
             button {
                 class: "profile-button hoverable",
                 img {},
-                "Імпорт"
+                {I18n::BtnImport.tr(conf.language)}
             }
 
             button {
                 class: "profile-button hoverable",
                 img {},
-                "Експорт"
+                {I18n::BtnExport.tr(conf.language)}
             }
 
             button {
                 class: "profile-button hoverable",
                 img {},
-                "Про програму"
+                {I18n::BtnAbout.tr(conf.language)}
             }
         }
     }
