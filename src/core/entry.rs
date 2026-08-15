@@ -1,8 +1,9 @@
 use std::cmp::Ordering;
 use bitcode::{Decode, Encode};
 use chrono::{Datelike, Local, Timelike};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Encode, Decode)]
+#[derive(Clone, Encode, Decode, Serialize, Deserialize)]
 pub struct Date {
     pub year: u16,
     pub month: u16,
@@ -12,7 +13,7 @@ pub struct Date {
 }
 
 
-#[derive(Clone, PartialEq, Encode, Decode)]
+#[derive(Clone, PartialEq, Encode, Decode, Serialize, Deserialize)]
 pub struct Entry {
     pub id: u64,
     pub title: String,

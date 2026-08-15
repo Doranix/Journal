@@ -1,6 +1,5 @@
 use chrono::Local;
 use dioxus::desktop::{window, Config, LogicalSize, WindowBuilder, tao::window::Icon};
-use dioxus::desktop::tao::event::DeviceEvent::Button;
 use dioxus::prelude::*;
 use image::ImageFormat;
 use crate::ui::color::{SystemMode, ThemeSlot};
@@ -10,7 +9,7 @@ use crate::core::journal::Journal;
 use crate::core::i18n::*;
 use tokio::time::sleep;
 use std::time::Duration;
-use crate::core::i18n::Language::Uk;
+use crate::core::data::*;
 
 fn load_window_icon() -> Icon {
     let image_bytes = include_bytes!("../data/assets/Journal_Icon.png");
@@ -196,7 +195,7 @@ fn WindowHead() -> Element {
 
 #[component]
 fn WindowLayout() -> Element {
-    let mut journal = use_signal(Journal::load);
+    let mut journal = use_context_provider(|| Signal::new(Journal::load()));
     let mut selected_id = use_signal(|| None::<u64>);
     let mut search_query = use_signal(String::new);
     let mut edit_mode = use_signal(|| false);
@@ -531,8 +530,9 @@ fn EntryEditor(
 
 
 #[component]
-fn Profile (is_config_opened: Signal<bool>) -> Element {
-    let mut conf = use_context::<Signal<ExConfig>>();
+fn Profile(is_config_opened: Signal<bool>) -> Element {
+    let conf = use_context::<Signal<ExConfig>>();
+    let mut journal = use_context::<Signal<Journal>>();
 
     rsx! {
         div {
@@ -542,7 +542,6 @@ fn Profile (is_config_opened: Signal<bool>) -> Element {
                 class: "profile-button hoverable",
                 onclick: move |_| {
                     is_config_opened.toggle()
-
                 },
                 img {},
                 {I18n::BtnSettings.tr(conf.read().language)}
@@ -550,18 +549,47 @@ fn Profile (is_config_opened: Signal<bool>) -> Element {
 
             button {
                 class: "profile-button hoverable",
+                onclick: move |_| {
+                    if let Some(imported) = DataManager::import_entries(conf.read().language) {
+                        let mut j = journal();
+                        let mut added = false;
+
+                        for new_entry in imported {
+                            let is_duplicate = j.entries.iter().any(|existing| {
+                                existing.date == new_entry.date && existing.content == new_entry.content
+                            });
+
+                            if !is_duplicate {
+                                j.entries.push(new_entry);
+                                added = true;
+                            }
+                        }
+
+                        if added {
+                            j.entries.sort_by(|a, b| b.date.cmp(&a.date));
+                            j.save();
+                            journal.set(j);
+                        }
+                    }
+                },
                 img {},
                 {I18n::BtnImport.tr(conf.read().language)}
             }
 
             button {
                 class: "profile-button hoverable",
+                onclick: move |_| {
+                    DataManager::export_entries(&journal.read().entries, conf.read().language);
+                },
                 img {},
                 {I18n::BtnExport.tr(conf.read().language)}
             }
 
             button {
                 class: "profile-button hoverable",
+                onclick: move |_| {
+                    // Логіка для About
+                },
                 img {},
                 {I18n::BtnAbout.tr(conf.read().language)}
             }
