@@ -149,13 +149,248 @@
     background: var(--btn-bg-active);
 }
 
-#configuration {
-    background: var(--bg-element);
-    position: absolute;
-    top: 10%;
-    left: 10%;
-    width: 80%;
-    height: 80%;
-    border: 1px solid var(--border-bevel);
+/* =========================================
+   ОВЕРЛЕЙ (Затемнення екрану)
+   ========================================= */
+.settings-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    /* ТРЮК: Змішуємо колір тексту (контрастний до фону) на 15% з прозорістю */
+    background: color-mix(in srgb, var(--txt-primary) 15%, transparent);
+    backdrop-filter: blur(8px);
+    display: flex;
+    justify-content: center;
+    align-items: center;
     z-index: 1000;
+}
+
+/* =========================================
+   ГОЛОВНЕ ВІКНО НАЛАШТУВАНЬ
+   ========================================= */
+.settings-modal {
+    background: var(--bg-element);
+    color: var(--txt-primary);
+    width: 480px;
+    border-radius: 12px;
+    padding: 24px;
+    /* ТІНЬ: Використовуємо той самий трюк (25% непрозорості від кольору тексту) */
+    box-shadow: 0 20px 50px color-mix(in srgb, var(--txt-primary) 25%, transparent);
+    border: 1px solid var(--border-main);
+    border-top: 1px solid var(--border-bevel);
+}
+
+/* Шапка вікна */
+.settings-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border-main);
+}
+
+.settings-header h2 {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    color: var(--txt-primary);
+}
+
+/* Кнопка закриття */
+.close-btn {
+    background: var(--btn-bg-base);
+    color: var(--txt-primary);
+    border: 1px solid var(--border-main);
+    border-top: 1px solid var(--border-bevel);
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    transition: background 0.2s;
+}
+
+.close-btn:hover { background: var(--btn-bg-hover); }
+.close-btn:active { background: var(--btn-bg-active); }
+
+/* =========================================
+   РЯДКИ НАЛАШТУВАНЬ (Сітка)
+   ========================================= */
+.setting-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+}
+
+.setting-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.setting-label {
+    font-size: 0.95rem;
+    color: var(--txt-primary);
+}
+
+.setting-sublabel {
+    font-size: 0.8rem;
+    color: var(--txt-secondary);
+}
+
+/* =========================================
+   ЕЛЕМЕНТИ КЕРУВАННЯ (Select, Input)
+   ========================================= */
+.control-input {
+    background: var(--btn-bg-base);
+    color: var(--txt-primary);
+    border: 1px solid var(--border-main);
+    border-top: 1px solid var(--border-bevel);
+    padding: 8px 12px;
+    border-radius: 6px;
+    outline: none;
+    font-size: 0.95rem;
+    min-width: 140px;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.control-input:hover:not(:disabled) {
+    background: var(--btn-bg-hover);
+}
+
+/* Спеціальні стилі тільки для випадаючих списків */
+select.control-input {
+    /* Вимикаємо нативну білу рамку ОС */
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+
+    /* Малюємо кастомну стрілочку (SVG) поверх твого системного градієнта */
+    background:
+            url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e"),
+            var(--btn-bg-base);
+
+    background-repeat: no-repeat;
+    background-position: right 12px center, 0 0;
+    background-size: 16px, 100%;
+
+    /* Робимо відступ справа, щоб текст не наліз на нашу стрілочку */
+    padding-right: 36px;
+}
+
+/* Оновлюємо hover також з урахуванням стрілочки */
+select.control-input:hover:not(:disabled) {
+    background:
+            url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23E2E8F0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e"),
+            var(--btn-bg-hover);
+    background-repeat: no-repeat;
+    background-position: right 12px center, 0 0;
+    background-size: 16px, 100%;
+}
+
+/* Поле для вводу секунд */
+input[type="number"].control-input {
+    width: 80px;
+    min-width: unset;
+    text-align: right;
+    cursor: text;
+}
+input[type="number"]:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* Блок шляху до конфігу */
+.path-display {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--txt-secondary);
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-family: monospace;
+    font-size: 0.85rem;
+    width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
+    white-space: nowrap;
+}
+
+/* =========================================
+   ПЕРЕМИКАЧ (Toggle/Switch)
+   ========================================= */
+.toggle {
+    position: relative;
+    display: inline-block;
+    width: 44px;
+    height: 24px;
+}
+
+.toggle input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.slider {
+    position: absolute;
+    cursor: pointer;
+    inset: 0;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-main);
+    border-radius: 24px;
+    transition: .3s;
+}
+
+.slider:before {
+    position: absolute;
+    content: "";
+    height: 16px;
+    width: 16px;
+    left: 3px;
+    bottom: 3px;
+    background: var(--txt-primary);
+    border-radius: 50%;
+    transition: .3s;
+}
+
+/* Увімкнений стан (Checked) */
+input:checked + .slider {
+    background: var(--status-success);
+    border-color: var(--border-subtle);
+}
+
+input:checked + .slider:before {
+    transform: translateX(20px);
+    background: var(--txt-inverse);
+}
+
+.restart-notice {
+    margin-top: 24px;
+    padding: 12px;
+    background: color-mix(in srgb, var(--status-warning) 15%, transparent);
+    border: 1px solid var(--status-warning);
+    color: var(--txt-primary);
+    border-radius: 8px;
+    font-size: 0.9rem;
+    text-align: center;
+    animation: fadeIn 0.3s ease-out;
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(-5px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
 }

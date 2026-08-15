@@ -46,6 +46,21 @@ pub enum I18n {
     AltCancel,
     AltEditEntry,
     AltDeleteEntry,
+
+    // 6. Випадаючий список зміни теми
+    OptThemeDay,
+    OptThemeEvening,
+    OptThemeNight,
+    OptThemeMorning,
+
+    // 7. Налаштування
+    LblTheme,
+    LblLanguage,
+    LblAutoSave,
+    LblInterval,
+    LblSeconds,
+    LblConfigPath,
+    MsgRestartRequired
 }
 
 impl I18n {
@@ -170,6 +185,61 @@ impl I18n {
                 Language::Uk => "Видалити запис",
                 Language::En => "Delete Entry",
                 Language::Pl => "Usuń wpis",
+            },
+            I18n::OptThemeDay => match lang {
+                Language::Uk => "День",
+                Language::En => "Day",
+                Language::Pl => "Dzień",
+            },
+            I18n::OptThemeNight => match lang {
+                Language::Uk => "Ніч",
+                Language::En => "Night",
+                Language::Pl => "Noc",
+            },
+            I18n::OptThemeMorning => match lang {
+                Language::Uk => "Ранок",
+                Language::En => "Morning",
+                Language::Pl => "Ranek",
+            },
+            I18n::OptThemeEvening => match lang {
+                Language::Uk => "Вечір",
+                Language::En => "Evening",
+                Language::Pl => "Wieczór",
+            },
+            I18n::LblTheme => match lang {
+                Language::Uk => "Тема оформлення",
+                Language::En => "System Theme",
+                Language::Pl => "Motyw systemowy",
+            },
+            I18n::LblLanguage => match lang {
+                Language::Uk => "Мова інтерфейсу",
+                Language::En => "Interface Language",
+                Language::Pl => "Język interfejsu",
+            },
+            I18n::LblAutoSave => match lang {
+                Language::Uk => "Автозбереження",
+                Language::En => "Auto-save",
+                Language::Pl => "Autozapis",
+            },
+            I18n::LblInterval => match lang {
+                Language::Uk => "Інтервал збереження",
+                Language::En => "Save Interval",
+                Language::Pl => "Interwał zapisu",
+            },
+            I18n::LblSeconds => match lang {
+                Language::Uk => "У секундах",
+                Language::En => "In seconds",
+                Language::Pl => "W sekundach",
+            },
+            I18n::LblConfigPath => match lang {
+                Language::Uk => "Файл конфігурації",
+                Language::En => "Configuration file",
+                Language::Pl => "Plik konfiguracyjny",
+            },
+            I18n::MsgRestartRequired => match lang {
+                Language::Uk => "⚠ Перезавантажте додаток, щоб застосувати зміни",
+                Language::En => "⚠ Please restart the application to apply changes",
+                Language::Pl => "⚠ Uruchom ponownie aplikację, aby zastosować zmiany",
             },
         }
     }

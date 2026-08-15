@@ -10,7 +10,7 @@ use crate::core::journal::Journal;
 use crate::core::i18n::*;
 use tokio::time::sleep;
 use std::time::Duration;
-
+use crate::core::i18n::Language::Uk;
 
 fn load_window_icon() -> Icon {
     let image_bytes = include_bytes!("../data/assets/Journal_Icon.png");
@@ -44,8 +44,6 @@ impl ExWindow {
 
     pub fn run(&self) {
         let mut conf = ExConfig::load();
-
-        conf.theme = SystemMode::Evening;
 
         // Визначення змінних під кольори
         let bg_base        = ThemeSlot::BackgroundBase.as_css_style(&conf.theme);
@@ -190,7 +188,7 @@ fn WindowHead() -> Element {
             }
 
             if is_config_opened() {
-                Configuration {}
+                Configuration { is_config_opened: is_config_opened }
             }
         }
     }
@@ -203,16 +201,16 @@ fn WindowLayout() -> Element {
     let mut search_query = use_signal(String::new);
     let mut edit_mode = use_signal(|| false);
     let mut is_expanded = use_signal(|| false);
-    let conf = ExConfig::load();
+    let conf = use_context_provider(|| Signal::new(ExConfig::load()));
 
     // Фонова задача для автозбереження
     use_coroutine(move |_: UnboundedReceiver<()>| async move {
         loop {
             // Засинаємо на 60 секунд (інтервал автозбереження)
-            sleep(Duration::from_secs(conf.auto_save_sec)).await;
+            sleep(Duration::from_secs(conf.read().auto_save_sec)).await;
 
             // Прокидаємось, перевіряємо налаштування і зберігаємо
-            if conf.autosave {
+            if conf.read().autosave {
                 journal.read().save();
             }
         }
@@ -270,7 +268,7 @@ fn WindowLayout() -> Element {
 
                         span {
                             class: "primary-text",
-                            {I18n::BtnAddEntry.tr(conf.language)}
+                            {I18n::BtnAddEntry.tr(conf.read().language)}
                         }
 
                     }
@@ -293,7 +291,7 @@ fn WindowLayout() -> Element {
                         input {
                             id: "main-search-input",
                             class: "search-field",
-                            placeholder: {I18n::PlaceholderSearch.tr(conf.language)},
+                            placeholder: {I18n::PlaceholderSearch.tr(conf.read().language)},
                             value: "{search_query}",
                             oninput: move |evt| search_query.set(evt.value()),
                             onkeydown: move |evt| {
@@ -314,7 +312,7 @@ fn WindowLayout() -> Element {
 
                         h2 {
                             class: "sidebar-title",
-                            {I18n::SidebarTitle.tr(conf.language)}
+                            {I18n::SidebarTitle.tr(conf.read().language)}
                         }
 
                         for entry in filtered_entries() {
@@ -333,9 +331,9 @@ fn WindowLayout() -> Element {
                             div {
                                 class: "filtered_empty",
                                 if search_query().is_empty() {
-                                    {I18n::MsgNoEntries.tr(conf.language)}
+                                    {I18n::MsgNoEntries.tr(conf.read().language)}
                                 } else {
-                                    {I18n::MsgNotFound.tr(conf.language)}
+                                    {I18n::MsgNotFound.tr(conf.read().language)}
                                 }
                             }
                         }
@@ -368,7 +366,7 @@ fn WindowLayout() -> Element {
                         } else {
                             div {
                                 class: "work-region-text",
-                                {I18n::MsgSelectOrCreate.tr(conf.language)}
+                                {I18n::MsgSelectOrCreate.tr(conf.read().language)}
                             }
                         }
                     }
@@ -424,7 +422,7 @@ fn EntryEditor(
     let mut title = use_signal(|| entry.title.clone());
     let mut content = use_signal(|| entry.content.clone());
     let mut is_expanded = use_signal(|| false);
-    let conf = ExConfig::load();
+    let conf = use_context::<Signal<ExConfig>>();
 
 
     // Оновлення сигналів при зміні вибраного запису через key або стріми
@@ -451,7 +449,7 @@ fn EntryEditor(
                             img {
                                 class: "control-button-img",
                                 src: asset!("../data/assets/Save_Button.png"),
-                                alt: {I18n::AltSaveEntry.tr(conf.language)}
+                                alt: {I18n::AltSaveEntry.tr(conf.read().language)}
                             }
                         }
 
@@ -462,7 +460,7 @@ fn EntryEditor(
                             img {
                                 class: "control-button-img",
                                 src: asset!("../data/assets/Cancel_Button.png"),
-                                alt: {I18n::AltCancel.tr(conf.language)}
+                                alt: {I18n::AltCancel.tr(conf.read().language)}
                             }
                         }
                     } else {
@@ -473,7 +471,7 @@ fn EntryEditor(
                             img {
                                 class: "control-button-img",
                                 src: asset!("../data/assets/Edit_Button.png"),
-                                alt: {I18n::AltEditEntry.tr(conf.language)}
+                                alt: {I18n::AltEditEntry.tr(conf.read().language)}
                             }
                         }
 
@@ -484,7 +482,7 @@ fn EntryEditor(
                             img {
                                 class: "control-button-img",
                                 src: asset!("../data/assets/Delete_Button.png"),
-                                alt: {I18n::AltDeleteEntry.tr(conf.language)}
+                                alt: {I18n::AltDeleteEntry.tr(conf.read().language)}
                             }
                         }
                     }
@@ -498,14 +496,14 @@ fn EntryEditor(
                     input {
                         class: "editor-title-input",
                         value: "{title}",
-                        placeholder: {I18n::PlaceholderTitle.tr(conf.language)},
+                        placeholder: {I18n::PlaceholderTitle.tr(conf.read().language)},
                         oninput: move |evt| title.set(evt.value())
                     }
 
                     textarea {
                         class: "editor-content-input",
                         value: "{content}",
-                        placeholder: {I18n::PlaceholderContent.tr(conf.language)},
+                        placeholder: {I18n::PlaceholderContent.tr(conf.read().language)},
                         oninput: move |evt| content.set(evt.value())
                     }
                 } else {
@@ -522,7 +520,7 @@ fn EntryEditor(
                     if entry.content.is_empty() {
                         div {
                             class: "entry-content-empty",
-                            {I18n::MsgEntryEmpty.tr(conf.language)}
+                            {I18n::MsgEntryEmpty.tr(conf.read().language)}
                         }
                     }
                 }
@@ -534,7 +532,7 @@ fn EntryEditor(
 
 #[component]
 fn Profile (is_config_opened: Signal<bool>) -> Element {
-    let conf = ExConfig::load();
+    let mut conf = use_context::<Signal<ExConfig>>();
 
     rsx! {
         div {
@@ -542,27 +540,30 @@ fn Profile (is_config_opened: Signal<bool>) -> Element {
 
             button {
                 class: "profile-button hoverable",
-                onclick: move |_| is_config_opened.toggle(),
+                onclick: move |_| {
+                    is_config_opened.toggle()
+
+                },
                 img {},
-                {I18n::BtnSettings.tr(conf.language)}
+                {I18n::BtnSettings.tr(conf.read().language)}
             }
 
             button {
                 class: "profile-button hoverable",
                 img {},
-                {I18n::BtnImport.tr(conf.language)}
+                {I18n::BtnImport.tr(conf.read().language)}
             }
 
             button {
                 class: "profile-button hoverable",
                 img {},
-                {I18n::BtnExport.tr(conf.language)}
+                {I18n::BtnExport.tr(conf.read().language)}
             }
 
             button {
                 class: "profile-button hoverable",
                 img {},
-                {I18n::BtnAbout.tr(conf.language)}
+                {I18n::BtnAbout.tr(conf.read().language)}
             }
         }
     }
@@ -570,10 +571,169 @@ fn Profile (is_config_opened: Signal<bool>) -> Element {
 
 
 #[component]
-fn Configuration () -> Element {
+fn Configuration(is_config_opened: Signal<bool>) -> Element {
+    let conf = use_context::<Signal<ExConfig>>();
+
+    let mut local_conf = use_signal(|| conf());
+    let mut needs_restart = use_signal(|| false);
+
+    let current_conf = local_conf();
+
     rsx! {
         div {
-            id: "configuration"
+            class: "settings-overlay",
+            onclick: move |_| is_config_opened.set(false),
+
+            div {
+                class: "settings-modal",
+                onclick: move |evt| evt.stop_propagation(),
+
+                div {
+                    class: "settings-header",
+                    h2 { "{I18n::BtnSettings.tr(current_conf.language)}" }
+                    button {
+                        class: "close-btn",
+                        onclick: move |_| is_config_opened.set(false),
+                        "✕"
+                    }
+                }
+
+                div {
+                    class: "setting-row",
+                    div {
+                        class: "setting-info",
+                        span { class: "setting-label", {I18n::LblTheme.tr(current_conf.language)}}
+                    }
+                    select {
+                        class: "control-input",
+                        value: match current_conf.theme {
+                            SystemMode::Day => "Day",
+                            SystemMode::Night => "Night",
+                            SystemMode::Morning => "Morning",
+                            SystemMode::Evening => "Evening",
+                        },
+                        onchange: move |evt| {
+                            let mut updated = local_conf();
+                            updated.theme = match evt.value().as_str() {
+                                "Day" => SystemMode::Day,
+                                "Morning" => SystemMode::Morning,
+                                "Evening" => SystemMode::Evening,
+                                _ => SystemMode::Night,
+                            };
+                            updated.save();
+                            local_conf.set(updated);
+                            needs_restart.set(true);
+                        },
+                        option { value: "Day", {I18n::OptThemeDay.tr(current_conf.language)} }
+                        option { value: "Night", {I18n::OptThemeNight.tr(current_conf.language)} }
+                        option { value: "Morning", {I18n::OptThemeMorning.tr(current_conf.language)} }
+                        option { value: "Evening", {I18n::OptThemeEvening.tr(current_conf.language)} }
+                    }
+                }
+
+                div {
+                    class: "setting-row",
+                    div {
+                        class: "setting-info",
+                        span { class: "setting-label", {I18n::LblLanguage.tr(current_conf.language)} }
+                    }
+                    select {
+                        class: "control-input",
+                        value: match current_conf.language {
+                            Language::Uk => "Uk",
+                            Language::En => "En",
+                            Language::Pl => "Pl",
+                        },
+                        onchange: move |evt| {
+                            let mut updated = local_conf();
+                            updated.language = match evt.value().as_str() {
+                                "En" => Language::En,
+                                "Pl" => Language::Pl,
+                                _ => Language::Uk,
+                            };
+                            updated.save();
+                            local_conf.set(updated);
+                            needs_restart.set(true);
+                        },
+                        option { value: "Uk", "Українська" }
+
+                        option { value: "En", "English" }
+
+                        option { value: "Pl", "Polski" }
+                    }
+                }
+
+                div {
+                    class: "setting-row",
+                    div {
+                        class: "setting-info",
+                        span { class: "setting-label", {I18n::LblAutoSave.tr(current_conf.language)} }
+                    }
+                    label {
+                        class: "toggle",
+                        input {
+                            r#type: "checkbox",
+                            checked: current_conf.autosave,
+                            onchange: move |evt| {
+                                let mut updated = local_conf();
+                                updated.autosave = evt.value() == "true";
+                                if updated.autosave && updated.auto_save_sec == 0 {
+                                    updated.auto_save_sec = 60;
+                                }
+                                updated.save();
+                                local_conf.set(updated);
+                                needs_restart.set(true);
+                            }
+                        }
+                        span { class: "slider" }
+                    }
+                }
+
+                div {
+                    class: "setting-row",
+                    div {
+                        class: "setting-info",
+                        span { class: "setting-label", {I18n::LblInterval.tr(current_conf.language)} }
+                        span { class: "setting-sublabel", {I18n::LblSeconds.tr(current_conf.language)} }
+                    }
+                    input {
+                        r#type: "number",
+                        class: "control-input",
+                        disabled: !current_conf.autosave,
+                        min: "5",
+                        value: "{current_conf.auto_save_sec}",
+                        oninput: move |evt| {
+                            if let Ok(sec) = evt.value().parse::<u64>() {
+                                let mut updated = local_conf();
+                                updated.auto_save_sec = sec;
+                                updated.save();
+                                local_conf.set(updated);
+                                needs_restart.set(true);
+                            }
+                        }
+                    }
+                }
+
+                div {
+                    style: "margin-top: 32px;",
+                    div {
+                        class: "setting-info",
+                        style: "margin-bottom: 8px;",
+                        span { class: "setting-label", {I18n::LblConfigPath.tr(current_conf.language)} }
+                    }
+                    div {
+                        class: "path-display",
+                        "{current_conf.config_path}"
+                    }
+                }
+
+                if needs_restart() {
+                    div {
+                        class: "restart-notice",
+                        {I18n::MsgRestartRequired.tr(current_conf.language)}
+                    }
+                }
+            }
         }
     }
 }
