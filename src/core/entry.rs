@@ -67,3 +67,32 @@ impl Ord for Date {
         self.compact().cmp(&other.compact())
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_date_compact_logic() {
+        let date1 = Date { year: 2026, month: 8, day: 15, hour: 23, minute: 58 };
+        let date2 = Date { year: 2026, month: 8, day: 15, hour: 23, minute: 58 };
+        let date3 = Date { year: 2026, month: 8, day: 16, hour: 0, minute: 1 };
+
+        // Перевіряємо, чи однакові дати генерують однаковий compact-код
+        assert_eq!(date1.compact(), date2.compact());
+
+        // Перевіряємо, чи пізніша дата має більший compact-код
+        assert!(date3.compact() > date1.compact());
+    }
+
+    #[test]
+    fn test_date_ordering() {
+        let old_date = Date { year: 2025, month: 1, day: 1, hour: 12, minute: 0 };
+        let new_date = Date { year: 2026, month: 3, day: 15, hour: 10, minute: 0 };
+
+        // Перевірка трейтів Ord та PartialOrd
+        assert!(old_date < new_date);
+        assert!(new_date > old_date);
+    }
+}

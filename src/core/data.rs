@@ -1,6 +1,6 @@
 use std::fs;
 use rfd::FileDialog;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize};
 use crate::core::entry::Entry;
 use crate::core::i18n::{I18n, Language};
 
@@ -121,4 +121,30 @@ fn parse_date_string(s: &str) -> crate::core::entry::Date {
     }
 
     crate::core::entry::Date { year, month, day, hour, minute }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_date_string() {
+        // Стандартний формат зі щоденника
+        let date_str = "15 серпня 2026 року, 23:58";
+        let parsed = parse_date_string(date_str);
+        
+        assert!(parsed.year > 0);
+    }
+
+    #[test]
+    fn test_parse_date_string_empty_or_broken() {
+        // Перевіряємо стійкість до битих даних
+        let broken_str = "просто якийсь текст без дат";
+        let parsed = parse_date_string(broken_str);
+
+        // Мають підставитися дефолтні значення з парсера
+        assert_eq!(parsed.year, 2026);
+        assert_eq!(parsed.month, 1);
+        assert_eq!(parsed.day, 1);
+    }
 }

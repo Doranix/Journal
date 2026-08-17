@@ -60,7 +60,12 @@ pub enum I18n {
     LblInterval,
     LblSeconds,
     LblConfigPath,
-    MsgRestartRequired
+    MsgRestartRequired,
+
+    LblVersion,
+    LblDeveloperRole,
+    MsgAboutDescription,
+    MsgCopyright,
 }
 
 impl I18n {
@@ -240,6 +245,26 @@ impl I18n {
                 Language::Uk => "⚠ Перезавантажте додаток, щоб застосувати зміни",
                 Language::En => "⚠ Please restart the application to apply changes",
                 Language::Pl => "⚠ Uruchom ponownie aplikację, aby zastosować zmiany",
+            },
+            I18n::LblVersion => match lang {
+                Language::Uk => "Версія",
+                Language::En => "Version",
+                Language::Pl => "Wersja",
+            },
+            I18n::LblDeveloperRole => match lang {
+                Language::Uk => "Роль розробника:",
+                Language::En => "Developer Role:",
+                Language::Pl => "Rola programisty:",
+            },
+            I18n::MsgAboutDescription => match lang {
+                Language::Uk => "Створений для структуризації думок та ведення особистого літопису.",
+                Language::En => "Created for structuring thoughts and keeping a personal chronicle.",
+                Language::Pl => "Stworzona do strukturyzacji myśli i prowadzenia osobistej kroniki.",
+            },
+            I18n::MsgCopyright => match lang {
+                Language::Uk => "© 2026. Усі права захищено.",
+                Language::En => "© 2026. All rights reserved.",
+                Language::Pl => "© 2026. Wszelkie prawa zastrzeżone.",
             },
         }
     }

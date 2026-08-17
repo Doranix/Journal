@@ -23,7 +23,7 @@ impl Default for Journal {
 impl Journal {
     pub fn load() -> Self {
         if let Some(path) = get_data_path() {
-            if let Ok(bytes) = std::fs::read(path) {
+            if let Ok(bytes) = fs::read(path) {
                 if let Ok(journal) = bitcode::decode::<Journal>(&bytes) {
                     return journal;
                 }

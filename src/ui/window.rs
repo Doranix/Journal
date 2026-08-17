@@ -10,6 +10,24 @@ use crate::core::i18n::*;
 use tokio::time::sleep;
 use std::time::Duration;
 use crate::core::data::*;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+
+pub const BTN_ADD: &[u8] = include_bytes!("../data/assets/Button_Add.png");
+pub const BTN_CANCEL: &[u8] = include_bytes!("../data/assets/Cancel_Button.png");
+pub const BTN_DELETE: &[u8] = include_bytes!("../data/assets/Delete_Button.png");
+pub const BTN_EDIT: &[u8] = include_bytes!("../data/assets/Edit_Button.png");
+pub const ICON_JOURNAL: &[u8] = include_bytes!("../data/assets/Journal_Icon.png");
+pub const ICON_PROFILE: &[u8] = include_bytes!("../data/assets/Profile_Icon.png");
+pub const BTN_SAVE: &[u8] = include_bytes!("../data/assets/Save_Button.png");
+pub const ICON_SEARCH: &[u8] = include_bytes!("../data/assets/Search_Icon.png");
+
+
+/// Перетворює вшиті байти у формат Data URI, який розуміє тег <img src="...">
+pub fn b64_img(bytes: &[u8]) -> String {
+    format!("data:image/png;base64,{}", STANDARD.encode(bytes))
+}
+
 
 fn load_window_icon() -> Icon {
     let image_bytes = include_bytes!("../data/assets/Journal_Icon.png");
@@ -119,6 +137,7 @@ fn WindowHead() -> Element {
     let mut is_window_maximized = use_signal(|| false);
     let mut is_profile_opened = use_signal(|| false);
     let mut is_config_opened = use_signal(|| false);
+    let mut is_about_opened = use_signal(|| false);
     let title = window().title();
 
     rsx! {
@@ -131,7 +150,7 @@ fn WindowHead() -> Element {
 
                 img {
                     class: "compact-img",
-                    src: asset!("../data/assets/Profile_Icon.png"),
+                    src: b64_img(ICON_PROFILE),
                     alt: "Profile"
                 }
             }
@@ -150,7 +169,7 @@ fn WindowHead() -> Element {
 
                     img {
                         class: "compact-img",
-                        src: asset!("../data/assets/Journal_Icon.png"),
+                        src: b64_img(ICON_JOURNAL),
                         alt: "Diary"
                     }
                 }
@@ -183,11 +202,15 @@ fn WindowHead() -> Element {
             }
 
             if is_profile_opened() {
-                Profile { is_config_opened: is_config_opened }
+                Profile { is_config_opened: is_config_opened, is_about_opened: is_about_opened }
             }
 
             if is_config_opened() {
                 Configuration { is_config_opened: is_config_opened }
+            }
+
+            if is_about_opened() {
+                AboutWindow { is_about_opened: is_about_opened }
             }
         }
     }
@@ -261,7 +284,7 @@ fn WindowLayout() -> Element {
 
                         img {
                             class: "compact-img",
-                            src: asset!("../data/assets/Button_Add.png"),
+                            src: b64_img(BTN_ADD),
                             alt: "Add Entry"
                         }
 
@@ -282,7 +305,7 @@ fn WindowLayout() -> Element {
 
                             img {
                                 class: "compact-img",
-                                src: asset!("../data/assets/Search_Icon.png"),
+                                src: b64_img(ICON_SEARCH),
                                 alt: "Search"
                             }
                         },
@@ -447,8 +470,8 @@ fn EntryEditor(
 
                             img {
                                 class: "control-button-img",
-                                src: asset!("../data/assets/Save_Button.png"),
-                                alt: {I18n::AltSaveEntry.tr(conf.read().language)}
+                                src: b64_img(BTN_SAVE),
+                                alt: I18n::AltSaveEntry.tr(conf.read().language)
                             }
                         }
 
@@ -458,8 +481,8 @@ fn EntryEditor(
 
                             img {
                                 class: "control-button-img",
-                                src: asset!("../data/assets/Cancel_Button.png"),
-                                alt: {I18n::AltCancel.tr(conf.read().language)}
+                                src: b64_img(BTN_CANCEL),
+                                alt: I18n::AltCancel.tr(conf.read().language)
                             }
                         }
                     } else {
@@ -469,8 +492,8 @@ fn EntryEditor(
 
                             img {
                                 class: "control-button-img",
-                                src: asset!("../data/assets/Edit_Button.png"),
-                                alt: {I18n::AltEditEntry.tr(conf.read().language)}
+                                src: b64_img(BTN_EDIT),
+                                alt: I18n::AltEditEntry.tr(conf.read().language)
                             }
                         }
 
@@ -480,8 +503,8 @@ fn EntryEditor(
 
                             img {
                                 class: "control-button-img",
-                                src: asset!("../data/assets/Delete_Button.png"),
-                                alt: {I18n::AltDeleteEntry.tr(conf.read().language)}
+                                src: b64_img(BTN_DELETE),
+                                alt: I18n::AltDeleteEntry.tr(conf.read().language)
                             }
                         }
                     }
@@ -495,14 +518,14 @@ fn EntryEditor(
                     input {
                         class: "editor-title-input",
                         value: "{title}",
-                        placeholder: {I18n::PlaceholderTitle.tr(conf.read().language)},
+                        placeholder: I18n::PlaceholderTitle.tr(conf.read().language),
                         oninput: move |evt| title.set(evt.value())
                     }
 
                     textarea {
                         class: "editor-content-input",
                         value: "{content}",
-                        placeholder: {I18n::PlaceholderContent.tr(conf.read().language)},
+                        placeholder: I18n::PlaceholderContent.tr(conf.read().language),
                         oninput: move |evt| content.set(evt.value())
                     }
                 } else {
@@ -530,7 +553,7 @@ fn EntryEditor(
 
 
 #[component]
-fn Profile(is_config_opened: Signal<bool>) -> Element {
+fn Profile(is_config_opened: Signal<bool>, is_about_opened: Signal<bool>) -> Element {
     let conf = use_context::<Signal<ExConfig>>();
     let mut journal = use_context::<Signal<Journal>>();
 
@@ -588,7 +611,7 @@ fn Profile(is_config_opened: Signal<bool>) -> Element {
             button {
                 class: "profile-button hoverable",
                 onclick: move |_| {
-                    // Логіка для About
+                    is_about_opened.toggle()
                 },
                 img {},
                 {I18n::BtnAbout.tr(conf.read().language)}
@@ -759,6 +782,65 @@ fn Configuration(is_config_opened: Signal<bool>) -> Element {
                     div {
                         class: "restart-notice",
                         {I18n::MsgRestartRequired.tr(current_conf.language)}
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn AboutWindow(is_about_opened: Signal<bool>) -> Element {
+    let conf = use_context::<Signal<ExConfig>>();
+    let current_conf = conf();
+
+    rsx! {
+        div {
+            class: "settings-overlay",
+            onclick: move |_| is_about_opened.set(false),
+
+            div {
+                class: "settings-modal",
+                onclick: move |evt| evt.stop_propagation(),
+
+                div {
+                    class: "settings-header",
+                    h2 { "{I18n::BtnAbout.tr(current_conf.language)}" }
+                    button {
+                        class: "close-btn",
+                        onclick: move |_| is_about_opened.set(false),
+                        "✕"
+                    }
+                }
+
+                div {
+                    class: "about-content",
+                    style: "display: flex; flex-direction: column; align-items: center; padding: 24px 0; color: var(--txt-primary);",
+
+                    img {
+                        src: b64_img(ICON_JOURNAL),
+                        style: "width: 80px; height: 80px; margin-bottom: 16px; border-radius: 50%; border: 2px solid var(--border-main);"
+                    }
+
+                    h1 { style: "margin-bottom: 8px; font-size: 1.5rem;", "{I18n::AppTitle.tr(current_conf.language)}" }
+                    p { style: "color: var(--txt-secondary); margin-bottom: 24px; font-size: 0.9rem;", "{I18n::LblVersion.tr(current_conf.language)} 0.8.0" }
+
+                    div {
+                        style: "background: var(--bg-surface); width: 100%; padding: 16px; border-radius: 8px; border: 1px solid var(--border-level); margin-bottom: 24px;",
+                        p {
+                            style: "margin-bottom: 12px; line-height: 1.5;",
+                            "{I18n::MsgAboutDescription.tr(current_conf.language)}"
+                        }
+                        div {
+                            style: "display: flex; justify-content: space-between; border-top: 1px solid var(--border-main); padding-top: 12px; font-size: 0.9rem;",
+                            span { style: "color: var(--txt-secondary);", "{I18n::LblDeveloperRole.tr(current_conf.language)}" }
+                            span { style: "font-weight: bold;", "Nindor" }
+                        }
+                    }
+
+                    p {
+                        style: "color: var(--txt-secondary); font-size: 0.8rem; text-align: center;",
+                        "{I18n::MsgCopyright.tr(current_conf.language)}"
                     }
                 }
             }
