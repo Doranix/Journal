@@ -1,0 +1,50 @@
+name: Build and Test Journal
+
+on:
+  push:
+    branches: [ "master" ]
+  pull_request:
+    branches: [ "master" ]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Клонування репозиторію
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Налаштування стабільного Rust-тулчейну
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # 3. Кешування залежностей Cargo (критично для швидкості)
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@v2
+
+      # 4. Встановлення системних бібліотек (потрібно, якщо щоденник має GUI/Dioxus Desktop)
+      # Якщо проєкт чисто консольний/TUI — цей крок можна закоментувати
+      - name: Install Linux GUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
+
+      # 5. Перевірка та прогін тестів
+      - name: Run tests
+        run: cargo test --verbose
+
+      # 6. Збірка оптимізованого релізного бінарника
+      - name: Build release binary
+        run: cargo build --release
+
+      # 7. Збереження зібраного файлу в артефакти запуску
+      - name: Upload compiled binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: journal-linux-x86_64
+          path: target/release/journal # За потреби заміни на ім'я бінарника з Cargo.toml
+          if-no-files-found: error
