@@ -1,1 +1,7 @@
 /target
+.idea/
+*.db
+*.db-wal
+*.db-shm
+*.wav
+.DS_Store

@@ -1,50 +1,164 @@
-name: Build Journal
+name: Build & Release Journal
 
 on:
   push:
-    branches: [ "master" ]
+    branches: [ "master", "main" ]
+    tags: [ "v*" ]
   pull_request:
-    branches: [ "master" ]
+    branches: [ "master", "main" ]
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
+  test:
+    name: Unit Tests (Linux)
     runs-on: ubuntu-latest
-
     steps:
-      # 1. Клонування репозиторію
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Налаштування стабільного Rust
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      # 3. Кешування залежностей Cargo
-      - name: Cache dependencies
+      - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      # 4. Встановлення системних пакетів під WebKit/GTK
-      - name: Install Linux GUI dependencies
+      - name: Install Linux Iced GUI, Audio & Whisper dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
+          sudo apt-get install -y \
+            libasound2-dev \
+            libgtk-3-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libvulkan-dev \
+            cmake \
+            clang \
+            libclang-dev
 
-      # 5. Швидка валідація синтаксису замість падучого тесту
-      - name: Check code
-        run: cargo check --verbose
+      - name: Run unit tests
+        run: cargo test --verbose
 
-      # 6. Збірка релізного бінарника
+  build-linux:
+    name: Build Linux Installers
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libgtk-3-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libvulkan-dev \
+            cmake \
+            clang \
+            libclang-dev \
+            patchelf \
+            file
+
       - name: Build release binary
         run: cargo build --release
 
-      # 7. Збереження готового бінарника в артефакти запуску
-      - name: Upload compiled binary
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked
+
+      - name: Bundle Linux installers (.deb / .AppImage)
+        run: |
+          cargo packager --release --formats deb || true
+          cargo packager --release --formats appimage || (chmod a+rx "$HOME/.cache/.cargo-packager/AppImage/AppRun-"* 2>/dev/null; rm -rf target/packager/.cargo-packager/appimage && cargo packager --release --formats appimage) || true
+          mkdir -p dist-linux
+          cp target/release/Journal dist-linux/Journal-linux-x86_64
+          find target/packager -type f \( -name "*.deb" -o -name "*.AppImage" \) -exec cp {} dist-linux/ \; 2>/dev/null || true
+          ls -la dist-linux
+
+      - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Journal-linux-x86_64
-          # Враховуємо регістр імені крейту: Journal, а не journal
-          path: target/release/Journal
+          path: dist-linux/*
           if-no-files-found: error
+
+  build-windows:
+    name: Build Windows Installers
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Configure LLVM/Clang for whisper-rs
+        shell: pwsh
+        run: |
+          echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+
+      - name: Build Windows release binary
+        run: cargo build --release
+
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked
+
+      - name: Bundle Windows installers (.msi / .exe / portable .zip)
+        shell: pwsh
+        run: |
+          cargo packager --release --formats msi; if ($LASTEXITCODE -ne 0) { Write-Warning "cargo packager msi returned non-zero" }
+          cargo packager --release --formats nsis; if ($LASTEXITCODE -ne 0) { Write-Warning "cargo packager nsis returned non-zero" }
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          Compress-Archive -Path target/release/Journal.exe -DestinationPath dist-windows/Journal-windows-x86_64-portable.zip -Force
+          if (Test-Path target/packager) {
+            Get-ChildItem -Path target/packager -Recurse -Include *.msi,*.exe -ErrorAction SilentlyContinue | Copy-Item -Destination dist-windows/ -Force
+          }
+          Get-ChildItem dist-windows
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Journal-windows-x86_64
+          path: dist-windows/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ build-linux, build-windows ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
