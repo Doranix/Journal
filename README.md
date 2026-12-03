@@ -49,7 +49,7 @@ src/
 │   ├── storage.rs             # Трейт JournalStorage + SQLite бекенд та міграції
 │   ├── journal.rs             # Менеджер журналу
 │   ├── data.rs                # Імпорт / експорт JSON та Markdown-щоденників
-│   ├── audio.rs               # Запис cpal, плеєр rodio 0.19, RMS та піки хвилі
+│   ├── audio.rs               # Запис cpal, плеєр rodio 0.22, RMS та піки хвилі
 │   ├── stt.rs                 # Офлайн розпізнавання мовлення (whisper-rs)
 │   ├── configuration.rs       # Конфігурація TOML (тема, мова, шрифт, Whisper)
 │   └── i18n.rs                # Локалізація (Uk / En / Pl)

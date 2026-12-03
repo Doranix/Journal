@@ -7,7 +7,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use cpal::SampleFormat;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
+use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player};
 use crate::core::storage::audio_dir;
 
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;
@@ -41,7 +41,7 @@ impl RecordingHandle {
             .default_input_config()
             .map_err(|e| format!("Не вдалося отримати конфіг мікрофона: {e}"))?;
 
-        let sample_rate = config.sample_rate().0;
+        let sample_rate = config.sample_rate();
         let channels = config.channels() as usize;
         let sample_format = config.sample_format();
         let stream_config: cpal::StreamConfig = config.into();
@@ -323,8 +323,8 @@ impl AudioPlayer {
         let state_bg = Arc::clone(&state);
 
         thread::spawn(move || {
-            let mut stream_pair: Option<(OutputStream, OutputStreamHandle)> = None;
-            let mut active_sink: Option<Sink> = None;
+            let mut device_sink: Option<MixerDeviceSink> = None;
+            let mut active_player: Option<Player> = None;
 
             loop {
                 match rx.recv_timeout(Duration::from_millis(45)) {
@@ -334,13 +334,13 @@ impl AudioPlayer {
                             filename,
                             duration_secs,
                         } => {
-                            if let Some(old) = active_sink.take() {
+                            if let Some(old) = active_player.take() {
                                 old.stop();
                             }
 
-                            if stream_pair.is_none() {
-                                match OutputStream::try_default() {
-                                    Ok(pair) => stream_pair = Some(pair),
+                            if device_sink.is_none() {
+                                match DeviceSinkBuilder::open_default_sink() {
+                                    Ok(sink) => device_sink = Some(sink),
                                     Err(e) => {
                                         if let Ok(mut st) = state_bg.lock() {
                                             st.is_playing = false;
@@ -352,7 +352,7 @@ impl AudioPlayer {
                                 }
                             }
 
-                            let Some((_, ref handle)) = stream_pair else { continue };
+                            let Some(ref sink) = device_sink else { continue };
                             let path = audio_dir().join(&filename);
                             let file = match File::open(&path) {
                                 Ok(f) => f,
@@ -378,37 +378,27 @@ impl AudioPlayer {
                                 }
                             };
 
-                            match Sink::try_new(handle) {
-                                Ok(sink) => {
-                                    sink.append(source);
-                                    sink.play();
-                                    active_sink = Some(sink);
-                                    if let Ok(mut st) = state_bg.lock() {
-                                        st.active_voice_id = Some(voice_id);
-                                        st.is_playing = true;
-                                        st.position_secs = 0.0;
-                                        st.duration_secs = (duration_secs.max(1)) as f32;
-                                        st.last_error = None;
-                                    }
-                                }
-                                Err(e) => {
-                                    if let Ok(mut st) = state_bg.lock() {
-                                        st.is_playing = false;
-                                        st.active_voice_id = None;
-                                        st.last_error = Some(format!("Sink error: {e}"));
-                                    }
-                                }
+                            let player = Player::connect_new(sink.mixer());
+                            player.append(source);
+                            player.play();
+                            active_player = Some(player);
+                            if let Ok(mut st) = state_bg.lock() {
+                                st.active_voice_id = Some(voice_id);
+                                st.is_playing = true;
+                                st.position_secs = 0.0;
+                                st.duration_secs = (duration_secs.max(1)) as f32;
+                                st.last_error = None;
                             }
                         }
                         PlayerCmd::TogglePause => {
-                            if let Some(ref sink) = active_sink {
-                                if sink.is_paused() {
-                                    sink.play();
+                            if let Some(ref player) = active_player {
+                                if player.is_paused() {
+                                    player.play();
                                     if let Ok(mut st) = state_bg.lock() {
                                         st.is_playing = true;
                                     }
                                 } else {
-                                    sink.pause();
+                                    player.pause();
                                     if let Ok(mut st) = state_bg.lock() {
                                         st.is_playing = false;
                                     }
@@ -416,20 +406,20 @@ impl AudioPlayer {
                             }
                         }
                         PlayerCmd::Seek(ratio) => {
-                            if let Some(ref sink) = active_sink {
+                            if let Some(ref player) = active_player {
                                 let total = state_bg
                                     .lock()
                                     .map(|s| s.duration_secs)
                                     .unwrap_or(1.0);
                                 let target = (ratio.clamp(0.0, 0.995) * total).max(0.0);
-                                let _ = sink.try_seek(Duration::from_secs_f32(target));
+                                let _ = player.try_seek(Duration::from_secs_f32(target));
                                 if let Ok(mut st) = state_bg.lock() {
                                     st.position_secs = target;
                                 }
                             }
                         }
                         PlayerCmd::Stop => {
-                            if let Some(old) = active_sink.take() {
+                            if let Some(old) = active_player.take() {
                                 old.stop();
                             }
                             if let Ok(mut st) = state_bg.lock() {
@@ -440,16 +430,17 @@ impl AudioPlayer {
                         }
                     },
                     Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if let Some(ref sink) = active_sink {
-                            if sink.empty() {
-                                active_sink = None;
+                        if let Some(ref player) = active_player {
+                            if player.empty() {
+                                active_player = None;
                                 if let Ok(mut st) = state_bg.lock() {
                                     st.active_voice_id = None;
                                     st.is_playing = false;
                                     st.position_secs = 0.0;
                                 }
                             } else if let Ok(mut st) = state_bg.lock() {
-                                st.position_secs = sink.get_pos().as_secs_f32().min(st.duration_secs);
+                                st.position_secs =
+                                    player.get_pos().as_secs_f32().min(st.duration_secs);
                             }
                         }
                     }
