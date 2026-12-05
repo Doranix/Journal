@@ -19,13 +19,13 @@ uniffi::setup_scaffolding!();
 
 #[derive(Debug, uniffi::Error)]
 pub enum JournalFfiError {
-    Message { message: String },
+    Failed { reason: String },
 }
 
 impl fmt::Display for JournalFfiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            JournalFfiError::Message { message } => f.write_str(message),
+            JournalFfiError::Failed { reason } => f.write_str(reason),
         }
     }
 }
@@ -33,8 +33,8 @@ impl fmt::Display for JournalFfiError {
 impl std::error::Error for JournalFfiError {}
 
 impl From<String> for JournalFfiError {
-    fn from(message: String) -> Self {
-        Self::Message { message }
+    fn from(reason: String) -> Self {
+        Self::Failed { reason }
     }
 }
 
@@ -134,8 +134,8 @@ impl JournalCore {
             .worker_threads(2)
             .enable_all()
             .build()
-            .map_err(|e| JournalFfiError::Message {
-                message: format!("Failed to initialize Tokio runtime: {e}"),
+            .map_err(|e| JournalFfiError::Failed {
+                reason: format!("Failed to initialize Tokio runtime: {e}"),
             })?;
         Ok(Arc::new(Self { storage, runtime }))
     }
