@@ -2,7 +2,6 @@ use std::fs;
 use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use crate::core::i18n::Language;
-use crate::ui::design::fonts::FontChoice;
 use crate::ui::design::theme::SystemMode;
 
 fn default_autosave() -> bool {
@@ -25,8 +24,6 @@ fn default_stt_language() -> String {
 pub struct ExConfig {
     pub theme: SystemMode,
     pub language: Language,
-    #[serde(default)]
-    pub font_choice: FontChoice,
     #[serde(default = "default_autosave")]
     pub autosave: bool,
     #[serde(default = "default_autosave_sec")]
@@ -44,7 +41,6 @@ impl Default for ExConfig {
         Self {
             theme: SystemMode::Night,
             language: Language::Uk,
-            font_choice: FontChoice::default(),
             autosave: default_autosave(),
             auto_save_sec: default_autosave_sec(),
             whisper_model: default_whisper_model(),
@@ -88,21 +84,10 @@ impl ExConfig {
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let path = if self.config_path.is_empty() {
-            resolve_config_path()
-        } else {
-            PathBuf::from(&self.config_path)
-        };
-
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Failed to create config dir: {e}"))?;
-        }
-
-        let file_content =
-            toml::to_string_pretty(self).map_err(|e| format!("Failed to serialize config: {e}"))?;
-        let tmp_path = path.with_extension("toml.tmp");
-        fs::write(&tmp_path, file_content).map_err(|e| format!("Failed to write config: {e}"))?;
-        fs::rename(&tmp_path, &path).map_err(|e| format!("Failed to commit config: {e}"))?;
+        let path = resolve_config_path();
+        let toml_string = toml::to_string_pretty(self)
+            .map_err(|e| format!("Failed to serialize configuration: {e}"))?;
+        fs::write(&path, toml_string).map_err(|e| format!("Failed to save configuration: {e}"))?;
         Ok(())
     }
 }

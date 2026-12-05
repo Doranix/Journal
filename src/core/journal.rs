@@ -1,6 +1,6 @@
-use std::fs;
-use crate::core::entry::{Date, Entry, VoiceNote};
-use crate::core::storage::{ImportStats, JournalStorage, SqliteStorage, audio_dir};
+use uuid::Uuid;
+use crate::core::entry::{Date, Entry};
+use crate::core::storage::{ImportStats, JournalStorage, SqliteStorage};
 
 #[derive(Clone)]
 pub struct Journal {
@@ -35,12 +35,12 @@ impl Journal {
         }
     }
 
-    pub fn reload(&mut self) -> Result<(), String> {
-        self.entries = self.storage.load_all()?;
-        Ok(())
-    }
-
-    pub fn add_entry(&mut self, title: String, content: String, date: Option<Date>) -> Result<u64, String> {
+    pub fn add_entry(
+        &mut self,
+        title: String,
+        content: String,
+        date: Option<Date>,
+    ) -> Result<Uuid, String> {
         let entry = self
             .storage
             .create_entry(title, date.unwrap_or_else(Date::now), content)?;
@@ -50,8 +50,16 @@ impl Journal {
         Ok(id)
     }
 
-    pub fn update_entry(&mut self, id: u64, title: String, date: Date, content: String) -> Result<(), String> {
-        let updated_at = self.storage.update_entry(id, title.clone(), date, content.clone())?;
+    pub fn update_entry(
+        &mut self,
+        id: Uuid,
+        title: String,
+        date: Date,
+        content: String,
+    ) -> Result<(), String> {
+        let updated_at = self
+            .storage
+            .update_entry(id, title.clone(), date, content.clone())?;
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
             entry.title = title;
             entry.date = date;
@@ -62,11 +70,8 @@ impl Journal {
         Ok(())
     }
 
-    pub fn remove_entry(&mut self, id: u64) -> Result<(), String> {
-        let audio_files = self.storage.delete_entry(id)?;
-        for file in audio_files {
-            let _ = fs::remove_file(audio_dir().join(file));
-        }
+    pub fn remove_entry(&mut self, id: Uuid) -> Result<(), String> {
+        self.storage.delete_entry(id)?;
         self.entries.retain(|e| e.id != id);
         Ok(())
     }
@@ -79,53 +84,8 @@ impl Journal {
         Ok(stats)
     }
 
-    pub fn add_voice_note(
-        &mut self,
-        entry_id: u64,
-        filename: String,
-        duration_secs: u32,
-        transcript: Option<String>,
-    ) -> Result<VoiceNote, String> {
-        let vn = self.storage.add_voice_note(
-            entry_id,
-            filename,
-            duration_secs,
-            Date::now(),
-            transcript,
-        )?;
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == entry_id) {
-            entry.voice_notes.push(vn.clone());
-        }
-        Ok(vn)
-    }
-
-    pub fn update_voice_transcript(
-        &mut self,
-        entry_id: u64,
-        voice_id: u64,
-        transcript: String,
-    ) -> Result<(), String> {
-        self.storage
-            .update_voice_transcript(voice_id, transcript.clone())?;
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == entry_id) {
-            if let Some(vn) = entry.voice_notes.iter_mut().find(|v| v.id == voice_id) {
-                vn.transcript = Some(transcript);
-            }
-        }
-        Ok(())
-    }
-
-    pub fn remove_voice_note(&mut self, entry_id: u64, voice_id: u64) -> Result<(), String> {
-        if let Some(filename) = self.storage.delete_voice_note(voice_id)? {
-            let _ = fs::remove_file(audio_dir().join(filename));
-        }
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == entry_id) {
-            entry.voice_notes.retain(|v| v.id != voice_id);
-        }
-        Ok(())
-    }
-
     fn sort_entries(&mut self) {
-        self.entries.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id)));
+        self.entries
+            .sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id)));
     }
 }

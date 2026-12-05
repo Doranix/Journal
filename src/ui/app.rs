@@ -1,20 +1,21 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use iced::border::Radius;
-use iced::keyboard::{self, key::Named, Modifiers};
+use iced::keyboard::{self, Modifiers, key::Named};
 use iced::widget::{
     Id, Space, button, canvas, column, container, markdown, row, rule, scrollable, stack, text,
     text_editor, text_input,
 };
 use iced::window;
-use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Shadow, Size, Subscription, Task, Theme};
-
-use crate::core::audio::{
-    AudioPlayer, PlaybackState, RecordingHandle, compute_waveform_peaks, load_wav_as_16k_f32,
+use iced::{
+    Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Size, Subscription,
+    Task, Theme,
 };
+use uuid::Uuid;
+
+use crate::core::audio::RecordingHandle;
 use crate::core::configuration::ExConfig;
 use crate::core::data::DataManager;
 use crate::core::entry::{Date, Entry};
@@ -23,7 +24,7 @@ use crate::core::journal::Journal;
 use crate::core::stt::{download_model, is_model_downloaded, model_path, transcribe_samples};
 use crate::ui::calendar::{calendar_island, next_month, prev_month};
 use crate::ui::design::canvas_bg::AtmosphericBg;
-use crate::ui::design::fonts::{self, FontChoice};
+use crate::ui::design::fonts::{self, FONT_LORA_REGULAR, FONT_LORA_SEMIBOLD};
 use crate::ui::design::icons;
 use crate::ui::design::reticle::reticle;
 use crate::ui::design::theme::{SystemMode, ThemePalette};
@@ -40,19 +41,13 @@ use crate::ui::modals::{
 const APP_ICON_PNG: &[u8] = include_bytes!("../data/assets/Journal_Icon.png");
 const SEARCH_INPUT_ID: &str = "journal_search_input";
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum RecordingKind {
-    VoiceMemo,
-    Dictation,
-}
-
 pub struct AppState {
     journal: Journal,
     config: ExConfig,
     palette: ThemePalette,
     bg_cache: canvas::Cache,
 
-    selected_id: Option<u64>,
+    selected_id: Option<Uuid>,
     search_query: String,
     search_id: Id,
 
@@ -82,17 +77,10 @@ pub struct AppState {
     confirm_dialog: Option<ConfirmDialog>,
     toast: Option<(String, bool, Instant)>,
 
-    recording_kind: Option<RecordingKind>,
     recording_handle: Option<RecordingHandle>,
     recording_started_at: Option<Instant>,
     recording_secs: u32,
-    live_levels: Vec<f32>,
     dictation_transcribing: bool,
-    transcribing_voice_id: Option<u64>,
-
-    audio_player: AudioPlayer,
-    playback_state: PlaybackState,
-    waveform_peaks: HashMap<u64, Vec<f32>>,
 
     downloading_model: Option<String>,
     download_progress_shared: Option<Arc<Mutex<(u64, u64)>>>,
@@ -116,7 +104,7 @@ pub enum Message {
 
     // Navigation & sidebar
     NewEntryClicked,
-    SelectEntry(u64),
+    SelectEntry(Uuid),
     SearchChanged(String),
     ClearSearch,
     ToggleCalendar,
@@ -147,16 +135,10 @@ pub enum Message {
     PickerPickToday,
     PickerSelectDay(i32, u32, u32),
 
-    // Audio & STT
-    ToggleVoiceRecord,
+    // Offline Whisper dictation
     ToggleDictation,
-    VoicePlay(u64),
-    VoiceSeek(u64, f32),
-    VoiceTranscribe(u64),
-    VoiceDelete(u64),
-    InsertTranscript(String),
     DictationFinished(Result<String, String>),
-    VoiceTranscribed(u64, u64, Result<String, String>),
+    InsertTranscript(String),
 
     // Modals & settings
     ToggleMenu,
@@ -165,12 +147,11 @@ pub enum Message {
     OpenAbout,
     CloseAbout,
     ConfirmCancel,
-    ConfirmDelete(u64),
+    ConfirmDelete(Uuid),
     SaveAndProceed(PendingAction),
     DiscardAndProceed(PendingAction),
 
     SelectTheme(SystemMode),
-    SelectFont(FontChoice),
     SelectLanguage(Language),
     ToggleAutoSave(bool),
     AutoSaveDelayDec,
@@ -208,8 +189,8 @@ impl AppState {
             search_query: String::new(),
             search_id: Id::new(SEARCH_INPUT_ID),
             show_calendar: false,
-            cal_year: now.year as i32,
-            cal_month: now.month as u32,
+            cal_year: now.year(),
+            cal_month: now.month(),
             selected_day: None,
             is_editing: false,
             is_preview: false,
@@ -221,24 +202,18 @@ impl AppState {
             markdown_items: Vec::new(),
             preview_items: Vec::new(),
             date_picker_open: false,
-            picker_year: now.year as i32,
-            picker_month: now.month as u32,
+            picker_year: now.year(),
+            picker_month: now.month(),
             autosave_seq: 0,
             menu_open: false,
             settings_open: false,
             about_open: false,
             confirm_dialog: None,
             toast: None,
-            recording_kind: None,
             recording_handle: None,
             recording_started_at: None,
             recording_secs: 0,
-            live_levels: vec![0.08; 48],
             dictation_transcribing: false,
-            transcribing_voice_id: None,
-            audio_player: AudioPlayer::new(),
-            playback_state: PlaybackState::default(),
-            waveform_peaks: HashMap::new(),
             downloading_model: None,
             download_progress_shared: None,
             download_progress: None,
@@ -266,13 +241,11 @@ impl AppState {
             window::close_requests().map(Message::CloseRequested),
         ];
 
-        let needs_fast_tick = self.recording_handle.is_some() || self.playback_state.is_playing;
-        let needs_slow_tick = self.downloading_model.is_some() || self.toast.is_some();
-
-        if needs_fast_tick {
-            subs.push(iced::time::every(Duration::from_millis(50)).map(Message::Tick));
-        } else if needs_slow_tick {
-            subs.push(iced::time::every(Duration::from_millis(160)).map(Message::Tick));
+        if self.recording_handle.is_some()
+            || self.downloading_model.is_some()
+            || self.toast.is_some()
+        {
+            subs.push(iced::time::every(Duration::from_millis(200)).map(Message::Tick));
         }
 
         Subscription::batch(subs)
@@ -283,27 +256,25 @@ impl AppState {
         self.journal.entries.iter().find(|e| e.id == id)
     }
 
-    fn sync_draft_from_entry(&mut self, entry_id: u64) {
-        if let Some(entry) = self.journal.entries.iter().find(|e| e.id == entry_id).cloned() {
+    fn sync_draft_from_entry(&mut self, entry_id: Uuid) {
+        if let Some(entry) = self
+            .journal
+            .entries
+            .iter()
+            .find(|e| e.id == entry_id)
+            .cloned()
+        {
             self.selected_id = Some(entry.id);
             self.draft_title = entry.title.clone();
             self.draft_date = entry.date.date_input_value();
             self.draft_time = entry.date.time_input_value();
-            self.picker_year = entry.date.year as i32;
-            self.picker_month = entry.date.month as u32;
+            self.picker_year = entry.date.year();
+            self.picker_month = entry.date.month();
             self.editor_content = text_editor::Content::with_text(&entry.content);
             self.markdown_items = markdown::parse(&entry.content).collect();
             self.preview_items.clear();
             self.is_dirty = false;
             self.date_picker_open = false;
-
-            for vn in &entry.voice_notes {
-                if !self.waveform_peaks.contains_key(&vn.id) {
-                    let peaks = compute_waveform_peaks(&vn.filename, 56)
-                        .unwrap_or_else(|_| vec![0.22; 48]);
-                    self.waveform_peaks.insert(vn.id, peaks);
-                }
-            }
         }
     }
 
@@ -344,12 +315,21 @@ impl AppState {
             .find(|e| e.id == id)
             .map(|e| e.date)
             .unwrap_or_else(Date::now);
-        let parsed_date =
-            Date::from_inputs(&self.draft_date, &self.draft_time).unwrap_or(fallback_date);
+        let parsed_date = Date::from_inputs(
+            &self.draft_date,
+            &self.draft_time,
+            Some(fallback_date.offset()),
+            fallback_date.second(),
+        )
+        .unwrap_or(fallback_date);
+
         let title = self.draft_title.clone();
         let content = self.editor_content.text();
 
-        match self.journal.update_entry(id, title, parsed_date, content.clone()) {
+        match self
+            .journal
+            .update_entry(id, title, parsed_date, content.clone())
+        {
             Ok(()) => {
                 self.draft_date = parsed_date.date_input_value();
                 self.draft_time = parsed_date.time_input_value();
@@ -370,10 +350,10 @@ impl AppState {
         }
     }
 
-    fn perform_new_entry(&mut self) -> u64 {
+    fn perform_new_entry(&mut self) -> Option<Uuid> {
         let now = Date::now();
         let initial_date = if let Some((y, m, d)) = self.selected_day {
-            Date::new(y as u16, m as u16, d as u16, now.hour, now.minute)
+            Date::from_ymd_hms_local(y, m, d, now.hour(), now.minute(), now.second()).unwrap_or(now)
         } else {
             now
         };
@@ -387,11 +367,11 @@ impl AppState {
                 self.is_editing = true;
                 self.is_preview = false;
                 self.date_picker_open = false;
-                id
+                Some(id)
             }
             Err(e) => {
                 self.show_toast(e, true);
-                0
+                None
             }
         }
     }
@@ -399,23 +379,16 @@ impl AppState {
     fn execute_pending(&mut self, pending: PendingAction) -> Task<Message> {
         match pending {
             PendingAction::SelectEntry(id) => {
-                self.audio_player.stop();
-                self.playback_state = PlaybackState::default();
                 self.is_editing = false;
                 self.is_preview = false;
                 self.sync_draft_from_entry(id);
                 Task::none()
             }
             PendingAction::NewEntry => {
-                self.audio_player.stop();
-                self.playback_state = PlaybackState::default();
                 self.perform_new_entry();
                 Task::none()
             }
-            PendingAction::CloseApp => {
-                self.audio_player.stop();
-                window::oldest().and_then(window::close)
-            }
+            PendingAction::CloseApp => window::oldest().and_then(window::close),
         }
     }
 
@@ -427,7 +400,7 @@ impl AppState {
             .iter()
             .filter(|e| {
                 if let Some((y, m, d)) = self.selected_day {
-                    if !e.date.same_calendar_day(y as u16, m as u16, d as u16) {
+                    if !e.date.same_calendar_day(y, m, d) {
                         return false;
                     }
                 }
@@ -436,7 +409,7 @@ impl AppState {
                 }
                 e.title.to_lowercase().contains(&q)
                     || e.content.to_lowercase().contains(&q)
-                    || e.date.get_date().to_lowercase().contains(&q)
+                    || e.date.to_iso8601().to_lowercase().contains(&q)
                     || e.date.format_human(lang).to_lowercase().contains(&q)
             })
             .collect()
@@ -478,7 +451,6 @@ impl AppState {
                         Some(ConfirmDialog::UnsavedChanges(PendingAction::CloseApp));
                     Task::none()
                 } else {
-                    self.audio_player.stop();
                     window::oldest().and_then(window::close)
                 }
             }
@@ -488,7 +460,6 @@ impl AppState {
                         Some(ConfirmDialog::UnsavedChanges(PendingAction::CloseApp));
                     Task::none()
                 } else {
-                    self.audio_player.stop();
                     window::close(id)
                 }
             }
@@ -543,7 +514,7 @@ impl AppState {
             }
             Message::CalToday => {
                 let now = Date::now();
-                let tuple = (now.year as i32, now.month as u32, now.day as u32);
+                let tuple = (now.year(), now.month(), now.day());
                 self.cal_year = tuple.0;
                 self.cal_month = tuple.1;
                 self.selected_day = Some(tuple);
@@ -687,8 +658,8 @@ impl AppState {
             Message::PickerPickToday => {
                 let now = Date::now();
                 self.draft_date = now.date_input_value();
-                self.picker_year = now.year as i32;
-                self.picker_month = now.month as u32;
+                self.picker_year = now.year();
+                self.picker_month = now.month();
                 self.date_picker_open = false;
                 self.is_dirty = true;
                 self.schedule_autosave()
@@ -702,98 +673,40 @@ impl AppState {
                 self.schedule_autosave()
             }
 
-            // --- Audio & STT ---
-            Message::ToggleVoiceRecord => {
-                if self.recording_kind == Some(RecordingKind::VoiceMemo) {
-                    if let Some(handle) = self.recording_handle.take() {
-                        self.recording_kind = None;
-                        self.recording_started_at = None;
-                        self.recording_secs = 0;
+            // --- Offline Whisper Dictation ---
+            Message::ToggleDictation => {
+                if let Some(handle) = self.recording_handle.take() {
+                    self.recording_started_at = None;
+                    self.recording_secs = 0;
 
-                        match handle.stop_and_save(true) {
-                            Ok(rec) => {
-                                let target_id = match self.selected_id {
-                                    Some(id) => id,
-                                    None => self.perform_new_entry(),
-                                };
-                                if target_id != 0 {
-                                    match self.journal.add_voice_note(
-                                        target_id,
-                                        rec.filename.clone(),
-                                        rec.duration_secs,
-                                        None,
-                                    ) {
-                                        Ok(vn) => {
-                                            let peaks = compute_waveform_peaks(&vn.filename, 56)
-                                                .unwrap_or_else(|_| vec![0.25; 48]);
-                                            self.waveform_peaks.insert(vn.id, peaks);
-                                            self.show_toast(
-                                                I18n::MsgSaved.tr(self.config.language),
-                                                false,
-                                            );
-                                        }
-                                        Err(e) => self.show_toast(e, true),
-                                    }
-                                }
-                            }
-                            Err(e) => self.show_toast(e, true),
-                        }
+                    if !is_model_downloaded(&self.config.whisper_model) {
+                        let _ = handle.stop();
+                        self.show_toast(I18n::MsgModelMissing.tr(self.config.language), true);
+                        self.settings_open = true;
+                        return Task::none();
                     }
-                    Task::none()
-                } else if self.recording_handle.is_none() {
-                    if self.selected_id.is_none() {
-                        self.perform_new_entry();
-                    }
-                    match RecordingHandle::start() {
-                        Ok(handle) => {
-                            self.recording_kind = Some(RecordingKind::VoiceMemo);
-                            self.recording_handle = Some(handle);
-                            self.recording_started_at = Some(Instant::now());
-                            self.recording_secs = 0;
+
+                    match handle.stop() {
+                        Ok(rec) => {
+                            self.dictation_transcribing = true;
+                            let mpath = model_path(&self.config.whisper_model);
+                            let stt_lang = self.config.stt_language.clone();
+                            let samples = rec.samples_16k;
+                            return Task::perform(
+                                async move {
+                                    tokio::task::spawn_blocking(move || {
+                                        transcribe_samples(&mpath, &samples, &stt_lang)
+                                    })
+                                    .await
+                                    .unwrap_or_else(|e| Err(format!("Task error: {e}")))
+                                },
+                                Message::DictationFinished,
+                            );
                         }
                         Err(e) => self.show_toast(e, true),
                     }
                     Task::none()
                 } else {
-                    Task::none()
-                }
-            }
-            Message::ToggleDictation => {
-                if self.recording_kind == Some(RecordingKind::Dictation) {
-                    if let Some(handle) = self.recording_handle.take() {
-                        self.recording_kind = None;
-                        self.recording_started_at = None;
-                        self.recording_secs = 0;
-
-                        if !is_model_downloaded(&self.config.whisper_model) {
-                            let _ = handle.stop_and_save(false);
-                            self.show_toast(I18n::MsgModelMissing.tr(self.config.language), true);
-                            self.settings_open = true;
-                            return Task::none();
-                        }
-
-                        match handle.stop_and_save(false) {
-                            Ok(rec) => {
-                                self.dictation_transcribing = true;
-                                let mpath = model_path(&self.config.whisper_model);
-                                let stt_lang = self.config.stt_language.clone();
-                                let samples = rec.samples_16k;
-                                return Task::perform(
-                                    async move {
-                                        tokio::task::spawn_blocking(move || {
-                                            transcribe_samples(&mpath, &samples, &stt_lang)
-                                        })
-                                        .await
-                                        .unwrap_or_else(|e| Err(format!("Task error: {e}")))
-                                    },
-                                    Message::DictationFinished,
-                                );
-                            }
-                            Err(e) => self.show_toast(e, true),
-                        }
-                    }
-                    Task::none()
-                } else if self.recording_handle.is_none() {
                     if !is_model_downloaded(&self.config.whisper_model) {
                         self.show_toast(I18n::MsgModelMissing.tr(self.config.language), true);
                         self.settings_open = true;
@@ -804,15 +717,12 @@ impl AppState {
                     }
                     match RecordingHandle::start() {
                         Ok(handle) => {
-                            self.recording_kind = Some(RecordingKind::Dictation);
                             self.recording_handle = Some(handle);
                             self.recording_started_at = Some(Instant::now());
                             self.recording_secs = 0;
                         }
                         Err(e) => self.show_toast(e, true),
                     }
-                    Task::none()
-                } else {
                     Task::none()
                 }
             }
@@ -826,93 +736,6 @@ impl AppState {
                         }
                     }
                     Err(e) => self.show_toast(e, true),
-                }
-                Task::none()
-            }
-            Message::VoicePlay(voice_id) => {
-                if self.playback_state.active_voice_id == Some(voice_id) {
-                    self.audio_player.toggle_pause();
-                    self.playback_state = self.audio_player.snapshot();
-                } else if let Some(entry) = self.active_entry().cloned() {
-                    if let Some(vn) = entry.voice_notes.into_iter().find(|v| v.id == voice_id) {
-                        if !self.waveform_peaks.contains_key(&voice_id) {
-                            let peaks = compute_waveform_peaks(&vn.filename, 56)
-                                .unwrap_or_else(|_| vec![0.25; 48]);
-                            self.waveform_peaks.insert(voice_id, peaks);
-                        }
-                        self.audio_player
-                            .play(voice_id, vn.filename, vn.duration_secs);
-                        self.playback_state = self.audio_player.snapshot();
-                    }
-                }
-                Task::none()
-            }
-            Message::VoiceSeek(voice_id, ratio) => {
-                if self.playback_state.active_voice_id != Some(voice_id) {
-                    let _ = self.update(Message::VoicePlay(voice_id));
-                }
-                self.audio_player.seek(ratio);
-                self.playback_state = self.audio_player.snapshot();
-                Task::none()
-            }
-            Message::VoiceTranscribe(voice_id) => {
-                if !is_model_downloaded(&self.config.whisper_model) {
-                    self.show_toast(I18n::MsgModelMissing.tr(self.config.language), true);
-                    self.settings_open = true;
-                    return Task::none();
-                }
-                let Some(entry) = self.active_entry().cloned() else {
-                    return Task::none();
-                };
-                let Some(vn) = entry.voice_notes.into_iter().find(|v| v.id == voice_id) else {
-                    return Task::none();
-                };
-                self.transcribing_voice_id = Some(voice_id);
-                let mpath = model_path(&self.config.whisper_model);
-                let stt_lang = self.config.stt_language.clone();
-                let entry_id = entry.id;
-                let fname = vn.filename;
-
-                Task::perform(
-                    async move {
-                        let res = tokio::task::spawn_blocking(move || {
-                            let samples = load_wav_as_16k_f32(&fname)?;
-                            transcribe_samples(&mpath, &samples, &stt_lang)
-                        })
-                        .await
-                        .unwrap_or_else(|e| Err(format!("Task error: {e}")));
-                        (entry_id, voice_id, res)
-                    },
-                    |(eid, vid, r)| Message::VoiceTranscribed(eid, vid, r),
-                )
-            }
-            Message::VoiceTranscribed(entry_id, voice_id, res) => {
-                self.transcribing_voice_id = None;
-                match res {
-                    Ok(txt) => {
-                        let clean = txt.trim().to_string();
-                        if let Err(e) = self
-                            .journal
-                            .update_voice_transcript(entry_id, voice_id, clean)
-                        {
-                            self.show_toast(e, true);
-                        }
-                    }
-                    Err(e) => self.show_toast(e, true),
-                }
-                Task::none()
-            }
-            Message::VoiceDelete(voice_id) => {
-                if let Some(entry_id) = self.selected_id {
-                    if self.playback_state.active_voice_id == Some(voice_id) {
-                        self.audio_player.stop();
-                        self.playback_state = PlaybackState::default();
-                    }
-                    if let Err(e) = self.journal.remove_voice_note(entry_id, voice_id) {
-                        self.show_toast(e, true);
-                    } else {
-                        self.waveform_peaks.remove(&voice_id);
-                    }
                 }
                 Task::none()
             }
@@ -973,15 +796,6 @@ impl AppState {
             }
             Message::ConfirmDelete(id) => {
                 self.confirm_dialog = None;
-                if let Some(entry) = self.journal.entries.iter().find(|e| e.id == id) {
-                    for vn in &entry.voice_notes {
-                        if self.playback_state.active_voice_id == Some(vn.id) {
-                            self.audio_player.stop();
-                            self.playback_state = PlaybackState::default();
-                        }
-                        self.waveform_peaks.remove(&vn.id);
-                    }
-                }
                 if let Err(e) = self.journal.remove_entry(id) {
                     self.show_toast(e, true);
                 } else {
@@ -1018,11 +832,6 @@ impl AppState {
                 self.config.theme = mode;
                 self.palette = mode.palette();
                 self.bg_cache.clear();
-                self.persist_config();
-                Task::none()
-            }
-            Message::SelectFont(fc) => {
-                self.config.font_choice = fc;
                 self.persist_config();
                 Task::none()
             }
@@ -1157,22 +966,9 @@ impl AppState {
 
             // --- Subscriptions ---
             Message::Tick(now) => {
-                if let Some(handle) = &self.recording_handle {
-                    if let Some(started) = self.recording_started_at {
-                        self.recording_secs = now.duration_since(started).as_secs() as u32;
-                    }
-                    if let Ok(lv) = handle.levels().lock() {
-                        self.live_levels.clone_from(&lv);
-                    }
+                if let Some(started) = self.recording_started_at {
+                    self.recording_secs = now.duration_since(started).as_secs() as u32;
                 }
-
-                let snap = self.audio_player.snapshot();
-                if snap.last_error.is_some() && snap.last_error != self.playback_state.last_error {
-                    if let Some(ref err) = snap.last_error {
-                        self.show_toast(err.clone(), true);
-                    }
-                }
-                self.playback_state = snap;
 
                 if let Some(ref shared) = self.download_progress_shared {
                     if let Ok(g) = shared.lock() {
@@ -1208,9 +1004,7 @@ impl AppState {
                                     return self.update(Message::NewEntryClicked);
                                 }
                                 'f' | 'F' => {
-                                    return iced::widget::operation::focus(
-                                        self.search_id.clone(),
-                                    );
+                                    return iced::widget::operation::focus(self.search_id.clone());
                                 }
                                 _ => {}
                             }
@@ -1239,14 +1033,11 @@ impl AppState {
     fn view(&self) -> Element<'_, Message> {
         let pal = &self.palette;
         let lang = self.config.language;
-        let ui_font = self.config.font_choice.regular();
-        let ui_semibold = self.config.font_choice.semibold();
-        let mono_font = self.config.font_choice.mono();
 
         let titlebar = titlebar_island(
             pal,
             I18n::AppTitle.tr(lang),
-            ui_semibold,
+            FONT_LORA_SEMIBOLD,
             self.menu_open,
             Message::ToggleMenu,
             Message::TitlebarPressed,
@@ -1255,8 +1046,8 @@ impl AppState {
             Message::RequestCloseApp,
         );
 
-        let sidebar = self.view_sidebar(pal, lang, ui_font, ui_semibold, mono_font);
-        let workspace = self.view_workspace(pal, lang, ui_font, ui_semibold, mono_font);
+        let sidebar = self.view_sidebar(pal, lang);
+        let workspace = self.view_workspace(pal, lang);
 
         let shell = container(
             column![
@@ -1286,14 +1077,11 @@ impl AppState {
         if self.date_picker_open && self.is_editing {
             let selected_date = parse_ymd(&self.draft_date).unwrap_or_else(|| {
                 let d = Date::now();
-                (d.year as i32, d.month as u32, d.day as u32)
+                (d.year(), d.month(), d.day())
             });
             layers.push(date_picker_overlay(
                 pal,
                 lang,
-                ui_font,
-                ui_semibold,
-                mono_font,
                 self.picker_year,
                 self.picker_month,
                 selected_date,
@@ -1311,9 +1099,6 @@ impl AppState {
                 pal,
                 self.config.theme,
                 lang,
-                ui_font,
-                ui_semibold,
-                mono_font,
                 Message::CloseOverlays,
                 Message::Noop,
                 Message::SelectTheme,
@@ -1330,10 +1115,6 @@ impl AppState {
                     pal,
                     mode: self.config.theme,
                     lang,
-                    font_choice: self.config.font_choice,
-                    ui_font,
-                    ui_semibold,
-                    mono_font,
                     auto_save: self.config.autosave,
                     auto_save_delay_secs: self.config.auto_save_sec,
                     stt_model: &self.config.whisper_model,
@@ -1347,7 +1128,6 @@ impl AppState {
                     on_close: Message::CloseSettings,
                     on_noop: Message::Noop,
                     on_select_mode: Message::SelectTheme,
-                    on_select_font: Message::SelectFont,
                     on_select_language: Message::SelectLanguage,
                     on_toggle_autosave: Message::ToggleAutoSave,
                     on_delay_dec: Message::AutoSaveDelayDec,
@@ -1363,9 +1143,6 @@ impl AppState {
             layers.push(about_modal(
                 pal,
                 lang,
-                ui_font,
-                ui_semibold,
-                mono_font,
                 Message::CloseAbout,
                 Message::Noop,
             ));
@@ -1375,8 +1152,6 @@ impl AppState {
             layers.push(confirm_modal(
                 pal,
                 lang,
-                ui_font,
-                ui_semibold,
                 dlg,
                 Message::ConfirmCancel,
                 Message::Noop,
@@ -1387,7 +1162,7 @@ impl AppState {
         }
 
         if let Some((ref msg, is_err, _)) = self.toast {
-            layers.push(toast_banner(pal, msg, is_err, ui_semibold));
+            layers.push(toast_banner(pal, msg, is_err));
         }
 
         layers.push(resize_overlay(Message::DragResize));
@@ -1398,14 +1173,7 @@ impl AppState {
             .into()
     }
 
-    fn view_sidebar<'a>(
-        &'a self,
-        pal: &ThemePalette,
-        lang: Language,
-        ui_font: Font,
-        ui_semibold: Font,
-        mono_font: Font,
-    ) -> Element<'a, Message> {
+    fn view_sidebar<'a>(&'a self, pal: &ThemePalette, lang: Language) -> Element<'a, Message> {
         let pal_new = pal.clone();
         let pal_cal = pal.clone();
         let pal_search = pal.clone();
@@ -1421,7 +1189,7 @@ impl AppState {
                         icons::icon(icons::PLUS, 14.0, pal.txt_inverse),
                         text(I18n::BtnAddEntry.tr(lang))
                             .size(13)
-                            .font(ui_semibold),
+                            .font(FONT_LORA_SEMIBOLD),
                     ]
                     .spacing(7)
                     .align_y(Alignment::Center),
@@ -1462,7 +1230,7 @@ impl AppState {
             text_input(I18n::PlaceholderSearch.tr(lang), &self.search_query)
                 .id(self.search_id.clone())
                 .on_input(Message::SearchChanged)
-                .font(ui_font)
+                .font(FONT_LORA_REGULAR)
                 .size(13)
                 .padding([7, 8])
                 .width(Length::Fill)
@@ -1484,7 +1252,7 @@ impl AppState {
         let mut header_row = row![
             text(I18n::SidebarTitle.tr(lang))
                 .size(12)
-                .font(ui_semibold)
+                .font(FONT_LORA_SEMIBOLD)
                 .color(pal.txt_secondary),
             Space::new().width(Length::Fill),
         ]
@@ -1496,7 +1264,7 @@ impl AppState {
                 button(
                     text(format!("{y:04}-{m:02}-{d:02} ×"))
                         .size(11)
-                        .font(mono_font),
+                        .font(FONT_LORA_REGULAR),
                 )
                 .padding([3, 8])
                 .style(move |_t, s| pal_chip.active_pill_btn_style(s))
@@ -1508,7 +1276,7 @@ impl AppState {
             container(
                 text(format!("{}", filtered.len()))
                     .size(11)
-                    .font(mono_font)
+                    .font(FONT_LORA_SEMIBOLD)
                     .color(pal.accent_solid),
             )
             .padding([2, 8])
@@ -1541,7 +1309,7 @@ impl AppState {
                 container(
                     text(empty_msg)
                         .size(13)
-                        .font(ui_font)
+                        .font(FONT_LORA_REGULAR)
                         .color(pal.txt_secondary),
                 )
                 .width(Length::Fill)
@@ -1555,72 +1323,43 @@ impl AppState {
                 let has_title = !entry.title.trim().is_empty();
                 let snippet = preview_snippet(&entry.content, 52);
 
-                let voice_badge: Option<Element<'_, Message>> = if !entry.voice_notes.is_empty() {
-                    Some(
-                        row![
-                            icons::icon(icons::WAVEFORM, 11.0, pal.accent_solid),
-                            text(format!("{}", entry.voice_notes.len()))
-                                .size(10)
-                                .font(mono_font)
-                                .color(pal.accent_solid),
-                        ]
-                        .spacing(3)
-                        .align_y(Alignment::Center)
-                        .into(),
-                    )
-                } else {
-                    None
-                };
-
                 let mut card_body = if has_title {
-                    let mut top_meta = row![
+                    column![
                         text(entry.date.date_input_value())
                             .size(11)
-                            .font(mono_font)
+                            .font(FONT_LORA_REGULAR)
                             .color(if is_sel {
                                 pal.accent_solid
                             } else {
                                 pal.txt_secondary
                             }),
-                        Space::new().width(Length::Fill),
-                    ]
-                    .align_y(Alignment::Center);
-                    if let Some(badge) = voice_badge {
-                        top_meta = top_meta.push(badge);
-                    }
-                    column![
-                        top_meta,
                         text(truncate_chars(&entry.title, 34))
-                            .size(13)
-                            .font(ui_semibold)
+                            .size(14)
+                            .font(FONT_LORA_SEMIBOLD)
                             .color(pal.txt_primary),
                     ]
-                    .spacing(4)
+                    .spacing(3)
                     .width(Length::Fill)
                 } else {
-                    let mut heading_row = row![
+                    column![
                         text(entry.date.format_human(lang))
-                            .size(13)
-                            .font(ui_semibold)
+                            .size(14)
+                            .font(FONT_LORA_SEMIBOLD)
                             .color(if is_sel {
                                 pal.accent_solid
                             } else {
                                 pal.txt_primary
                             }),
-                        Space::new().width(Length::Fill),
                     ]
-                    .align_y(Alignment::Center);
-                    if let Some(badge) = voice_badge {
-                        heading_row = heading_row.push(badge);
-                    }
-                    column![heading_row].spacing(4).width(Length::Fill)
+                    .spacing(3)
+                    .width(Length::Fill)
                 };
 
                 if !snippet.is_empty() {
                     card_body = card_body.push(
                         text(snippet)
-                            .size(11)
-                            .font(ui_font)
+                            .size(12)
+                            .font(FONT_LORA_REGULAR)
                             .color(pal.txt_secondary),
                     );
                 }
@@ -1649,15 +1388,14 @@ impl AppState {
             }
         }
 
-        let mut side_col = column![top_actions, search_bar].spacing(10).height(Length::Fill);
+        let mut side_col = column![top_actions, search_bar]
+            .spacing(10)
+            .height(Length::Fill);
 
         if show_cal {
             side_col = side_col.push(calendar_island(
                 pal,
                 lang,
-                ui_font,
-                ui_semibold,
-                mono_font,
                 self.cal_year,
                 self.cal_month,
                 self.selected_day,
@@ -1695,14 +1433,7 @@ impl AppState {
             .into()
     }
 
-    fn view_workspace<'a>(
-        &'a self,
-        pal: &'a ThemePalette,
-        lang: Language,
-        ui_font: Font,
-        ui_semibold: Font,
-        mono_font: Font,
-    ) -> Element<'a, Message> {
+    fn view_workspace<'a>(&'a self, pal: &'a ThemePalette, lang: Language) -> Element<'a, Message> {
         let pal_ws = pal.clone();
         let editor_el = view_editor(
             EditorStateView {
@@ -1719,17 +1450,9 @@ impl AppState {
                 preview_items: &self.preview_items,
                 lang,
                 pal,
-                ui_font,
-                ui_semibold,
-                mono_font,
-                recording_voice: self.recording_kind == Some(RecordingKind::VoiceMemo),
-                recording_dictation: self.recording_kind == Some(RecordingKind::Dictation),
+                recording_dictation: self.recording_handle.is_some(),
                 recording_secs: self.recording_secs,
-                live_levels: &self.live_levels,
                 dictation_transcribing: self.dictation_transcribing,
-                transcribing_voice_id: self.transcribing_voice_id,
-                playback: &self.playback_state,
-                waveform_peaks: &self.waveform_peaks,
             },
             EditorActions {
                 on_new_entry: Message::NewEntryClicked,
@@ -1739,18 +1462,12 @@ impl AppState {
                 on_toggle_preview: Message::TogglePreview,
                 on_delete_entry: Message::DeleteEntryClicked,
                 on_toggle_date_picker: Message::ToggleDatePicker,
-                on_toggle_voice_record: Message::ToggleVoiceRecord,
                 on_toggle_dictation: Message::ToggleDictation,
                 on_title_change: Message::TitleChanged,
                 on_time_change: Message::TimeChanged,
                 on_editor_action: Message::EditorAction,
                 on_md_format: Message::ApplyMdFormat,
                 on_link_click: Message::LinkClicked,
-                on_voice_play: Message::VoicePlay,
-                on_voice_seek: Message::VoiceSeek,
-                on_voice_transcribe: Message::VoiceTranscribe,
-                on_voice_delete: Message::VoiceDelete,
-                on_insert_transcript: Message::InsertTranscript,
             },
         );
 
@@ -1815,12 +1532,11 @@ fn open_external_url(url: &str) {
 }
 
 pub fn run() -> iced::Result {
-    let initial_cfg = ExConfig::load();
     let mut builder = iced::application(AppState::boot, AppState::update, AppState::view)
         .title(AppState::title)
         .theme(AppState::theme)
         .subscription(AppState::subscription)
-        .default_font(initial_cfg.font_choice.regular())
+        .default_font(FONT_LORA_REGULAR)
         .window(window::Settings {
             size: Size::new(1180.0, 760.0),
             min_size: Some(Size::new(900.0, 600.0)),

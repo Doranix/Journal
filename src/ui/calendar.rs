@@ -2,9 +2,10 @@ use std::collections::HashSet;
 use chrono::{Datelike, NaiveDate};
 use iced::border::Radius;
 use iced::widget::{Space, button, column, container, row, text};
-use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding, Shadow};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow};
 use crate::core::entry::{Date, Entry};
 use crate::core::i18n::{I18n, Language};
+use crate::ui::design::fonts::{FONT_LORA_REGULAR, FONT_LORA_SEMIBOLD};
 use crate::ui::design::icons;
 use crate::ui::design::reticle::reticle;
 use crate::ui::design::theme::ThemePalette;
@@ -42,8 +43,6 @@ pub fn next_month(year: i32, month: u32) -> (i32, u32) {
 fn month_grid_core<'a, Message: Clone + 'a>(
     pal: &ThemePalette,
     lang: Language,
-    ui_semibold: Font,
-    mono_font: Font,
     year: i32,
     month: u32,
     selected_day: Option<(i32, u32, u32)>,
@@ -56,7 +55,7 @@ fn month_grid_core<'a, Message: Clone + 'a>(
     let pal_prev = pal.clone();
     let pal_next = pal.clone();
     let today = Date::now();
-    let today_tuple = (today.year as i32, today.month as u32, today.day as u32);
+    let today_tuple = (today.year(), today.month(), today.day());
 
     let header = row![
         button(icons::icon(icons::CHEVRON_LEFT, 14.0, pal.txt_primary))
@@ -67,11 +66,11 @@ fn month_grid_core<'a, Message: Clone + 'a>(
             row![
                 text(I18n::month_name(month as u16, lang))
                     .size(13)
-                    .font(ui_semibold)
+                    .font(FONT_LORA_SEMIBOLD)
                     .color(pal.txt_primary),
                 text(format!("{year}"))
                     .size(12)
-                    .font(mono_font)
+                    .font(FONT_LORA_REGULAR)
                     .color(pal.txt_secondary),
             ]
             .spacing(6)
@@ -94,7 +93,7 @@ fn month_grid_core<'a, Message: Clone + 'a>(
             container(
                 text(wd)
                     .size(10)
-                    .font(ui_semibold)
+                    .font(FONT_LORA_SEMIBOLD)
                     .color(pal.txt_secondary),
             )
             .width(Length::Fill)
@@ -145,17 +144,16 @@ fn month_grid_core<'a, Message: Clone + 'a>(
                 column![
                     text(format!("{day}"))
                         .size(12)
-                        .font(mono_font)
+                        .font(FONT_LORA_REGULAR)
                         .color(txt_color),
-                    container(Space::new().width(4).height(4))
-                        .style(move |_| container::Style {
-                            background: Some(Background::Color(dot_color)),
-                            border: Border {
-                                radius: Radius::new(2.0),
-                                ..Border::default()
-                            },
-                            ..container::Style::default()
-                        }),
+                    container(Space::new().width(4).height(4)).style(move |_| container::Style {
+                        background: Some(Background::Color(dot_color)),
+                        border: Border {
+                            radius: Radius::new(2.0),
+                            ..Border::default()
+                        },
+                        ..container::Style::default()
+                    }),
                 ]
                 .spacing(1)
                 .align_x(Alignment::Center)
@@ -163,7 +161,7 @@ fn month_grid_core<'a, Message: Clone + 'a>(
             } else {
                 text(format!("{day}"))
                     .size(12)
-                    .font(mono_font)
+                    .font(FONT_LORA_REGULAR)
                     .color(txt_color)
                     .into()
             };
@@ -251,9 +249,6 @@ fn month_grid_core<'a, Message: Clone + 'a>(
 pub fn calendar_island<'a, Message: Clone + 'a>(
     pal: &ThemePalette,
     lang: Language,
-    ui_font: Font,
-    ui_semibold: Font,
-    mono_font: Font,
     cal_year: i32,
     cal_month: u32,
     selected_day: Option<(i32, u32, u32)>,
@@ -266,15 +261,13 @@ pub fn calendar_island<'a, Message: Clone + 'a>(
 ) -> Element<'a, Message> {
     let entry_days: HashSet<u32> = entries
         .iter()
-        .filter(|e| e.date.year as i32 == cal_year && e.date.month as u32 == cal_month)
-        .map(|e| e.date.day as u32)
+        .filter(|e| e.date.year() == cal_year && e.date.month() == cal_month)
+        .map(|e| e.date.day())
         .collect();
 
     let grid = month_grid_core(
         pal,
         lang,
-        ui_semibold,
-        mono_font,
         cal_year,
         cal_month,
         selected_day,
@@ -291,22 +284,18 @@ pub fn calendar_island<'a, Message: Clone + 'a>(
 
     let footer = row![
         reticle(
-            button(
-                text(I18n::BtnToday.tr(lang))
-                    .size(12)
-                    .font(ui_font)
-            )
-            .width(Length::Fill)
-            .padding([6, 10])
-            .style(move |_t, s| pal_today.secondary_btn_style(s))
-            .on_press(on_today),
+            button(text(I18n::BtnToday.tr(lang)).size(12).font(FONT_LORA_REGULAR))
+                .width(Length::Fill)
+                .padding([6, 10])
+                .style(move |_t, s| pal_today.secondary_btn_style(s))
+                .on_press(on_today),
             pal.accent_solid,
         ),
         reticle(
             button(
                 text(I18n::BtnShowAll.tr(lang))
                     .size(12)
-                    .font(ui_font)
+                    .font(FONT_LORA_REGULAR)
             )
             .width(Length::Fill)
             .padding([6, 10])
@@ -334,9 +323,6 @@ pub fn calendar_island<'a, Message: Clone + 'a>(
 pub fn date_picker_dropdown<'a, Message: Clone + 'a>(
     pal: &ThemePalette,
     lang: Language,
-    ui_font: Font,
-    ui_semibold: Font,
-    mono_font: Font,
     picker_year: i32,
     picker_month: u32,
     selected_date: (i32, u32, u32),
@@ -348,8 +334,6 @@ pub fn date_picker_dropdown<'a, Message: Clone + 'a>(
     let grid = month_grid_core(
         pal,
         lang,
-        ui_semibold,
-        mono_font,
         picker_year,
         picker_month,
         Some(selected_date),
@@ -368,7 +352,7 @@ pub fn date_picker_dropdown<'a, Message: Clone + 'a>(
             container(
                 text(I18n::BtnToday.tr(lang))
                     .size(12)
-                    .font(ui_font),
+                    .font(FONT_LORA_REGULAR),
             )
             .width(Length::Fill)
             .center_x(Length::Fill),

@@ -765,11 +765,11 @@ impl ThemePalette {
         }
     }
 
-    pub fn markdown_settings(&self, font: iced::Font) -> markdown::Settings {
+    pub fn markdown_settings(&self) -> markdown::Settings {
         let mut settings = markdown::Settings::with_text_size(
-            16,
+            17,
             markdown::Style {
-                font,
+                font: crate::ui::design::fonts::FONT_LORA_REGULAR,
                 inline_code_highlight: markdown::Highlight {
                     background: Background::Color(self.bg_input),
                     border: Border {
@@ -780,12 +780,17 @@ impl ThemePalette {
                 },
                 inline_code_padding: Padding::from([1.0, 5.0]),
                 inline_code_color: self.accent_solid,
-                inline_code_font: crate::ui::design::fonts::FONT_FIRA_REGULAR,
-                code_block_font: crate::ui::design::fonts::FONT_FIRA_REGULAR,
+                inline_code_font: crate::ui::design::fonts::FONT_LORA_REGULAR,
+                code_block_font: crate::ui::design::fonts::FONT_LORA_REGULAR,
                 link_color: self.accent_solid,
             },
         );
-        settings.spacing = iced::Pixels(13.0);
+        settings.h1_size = iced::Pixels(30.0);
+        settings.h2_size = iced::Pixels(24.0);
+        settings.h3_size = iced::Pixels(20.0);
+        settings.h4_size = iced::Pixels(18.0);
+        settings.code_size = iced::Pixels(15.0);
+        settings.spacing = iced::Pixels(16.0);
         settings
     }
 }

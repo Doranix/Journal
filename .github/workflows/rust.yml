@@ -13,7 +13,7 @@ env:
 jobs:
   test:
     name: Unit Tests (Linux)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -45,9 +45,9 @@ jobs:
         run: cargo test --verbose
 
   build-linux:
-    name: Build Linux Installers
+    name: Build Linux Installers (.deb, .rpm, .AppImage, Arch)
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -78,18 +78,24 @@ jobs:
             file
 
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --release --locked
 
-      - name: Install cargo-packager
-        run: cargo install cargo-packager --locked
+      - name: Install packaging tools (cargo-packager & cargo-generate-rpm)
+        run: |
+          cargo install cargo-packager --locked
+          cargo install cargo-generate-rpm --locked
 
-      - name: Bundle Linux installers (.deb / .AppImage)
+      - name: Bundle Linux installers (.deb / .rpm / .AppImage / Arch)
         run: |
           cargo packager --release --formats deb || true
+          cargo packager --release --formats pacman || true
           cargo packager --release --formats appimage || (chmod a+rx "$HOME/.cache/.cargo-packager/AppImage/AppRun-"* 2>/dev/null; rm -rf target/packager/.cargo-packager/appimage && cargo packager --release --formats appimage) || true
+          cargo generate-rpm || true
+
           mkdir -p dist-linux
           cp target/release/Journal dist-linux/Journal-linux-x86_64
-          find target/packager -type f \( -name "*.deb" -o -name "*.AppImage" \) -exec cp {} dist-linux/ \; 2>/dev/null || true
+          find target/packager -maxdepth 2 -type f \( -name "*.deb" -o -name "*.AppImage" -o -name "*.tar.gz" -o -name "PKGBUILD" \) -exec cp {} dist-linux/ \; 2>/dev/null || true
+          find target/generate-rpm -maxdepth 2 -type f -name "*.rpm" -exec cp {} dist-linux/ \; 2>/dev/null || true
           ls -la dist-linux
 
       - name: Upload Linux artifacts
@@ -100,7 +106,7 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    name: Build Windows Installers
+    name: Build Windows Installers (.msi, .exe, .zip)
     needs: test
     runs-on: windows-latest
     steps:
@@ -119,7 +125,7 @@ jobs:
           echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
 
       - name: Build Windows release binary
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Install cargo-packager
         run: cargo install cargo-packager --locked
@@ -127,7 +133,7 @@ jobs:
       - name: Bundle Windows installers (.msi / .exe / portable .zip)
         shell: pwsh
         run: |
-          cargo packager --release --formats msi; if ($LASTEXITCODE -ne 0) { Write-Warning "cargo packager msi returned non-zero" }
+          cargo packager --release --formats wix; if ($LASTEXITCODE -ne 0) { Write-Warning "cargo packager wix returned non-zero" }
           cargo packager --release --formats nsis; if ($LASTEXITCODE -ne 0) { Write-Warning "cargo packager nsis returned non-zero" }
           New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
           Compress-Archive -Path target/release/Journal.exe -DestinationPath dist-windows/Journal-windows-x86_64-portable.zip -Force
@@ -147,7 +153,7 @@ jobs:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [ build-linux, build-windows ]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:

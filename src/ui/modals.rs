@@ -2,28 +2,29 @@ use std::fmt;
 use iced::border::Radius;
 use iced::gradient::{self, Gradient};
 use iced::widget::{
-    Space, button, column, container, mouse_area, pick_list, progress_bar, rule, scrollable, text,
-    toggler, row,
+    Space, button, column, container, mouse_area, pick_list, progress_bar, row, rule, scrollable,
+    text, toggler,
 };
-use iced::{Alignment, Background, Border, Color, Degrees, Element, Font, Length, Padding, Shadow};
+use iced::{Alignment, Background, Border, Color, Degrees, Element, Length, Padding, Shadow};
+use uuid::Uuid;
 use crate::core::i18n::{I18n, Language};
 use crate::core::stt::{AVAILABLE_MODELS, is_model_downloaded};
 use crate::ui::calendar::date_picker_dropdown;
-use crate::ui::design::fonts::FontChoice;
+use crate::ui::design::fonts::{FONT_LORA_REGULAR, FONT_LORA_SEMIBOLD};
 use crate::ui::design::icons;
 use crate::ui::design::reticle::reticle;
 use crate::ui::design::theme::{SystemMode, ThemePalette};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingAction {
-    SelectEntry(u64),
+    SelectEntry(Uuid),
     NewEntry,
     CloseApp,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfirmDialog {
-    DeleteEntry { id: u64, title: String },
+    DeleteEntry { id: Uuid, title: String },
     UnsavedChanges(PendingAction),
 }
 
@@ -104,9 +105,6 @@ pub fn app_menu_overlay<'a, Message: Clone + 'a>(
     pal: &ThemePalette,
     current_mode: SystemMode,
     lang: Language,
-    ui_font: Font,
-    ui_semibold: Font,
-    mono_font: Font,
     on_close: Message,
     on_noop: Message,
     on_select_mode: fn(SystemMode) -> Message,
@@ -137,11 +135,11 @@ pub fn app_menu_overlay<'a, Message: Clone + 'a>(
             column![
                 text(I18n::AppTitle.tr(lang))
                     .size(14)
-                    .font(ui_semibold)
+                    .font(FONT_LORA_SEMIBOLD)
                     .color(pal.txt_primary),
                 text(format!("v{} • SQLite", env!("CARGO_PKG_VERSION")))
                     .size(11)
-                    .font(mono_font)
+                    .font(FONT_LORA_REGULAR)
                     .color(pal.txt_secondary),
             ]
             .spacing(2),
@@ -202,24 +200,28 @@ pub fn app_menu_overlay<'a, Message: Clone + 'a>(
         );
     }
 
-    let menu_item = |icon_bytes: &'static [u8], label: &'a str, msg: Message| -> Element<'a, Message> {
-        let p = pal.clone();
-        reticle(
-            button(
-                row![
-                    icons::icon(icon_bytes, 15.0, pal.accent_solid),
-                    text(label).size(13).font(ui_font).color(pal.txt_primary),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
+    let menu_item =
+        |icon_bytes: &'static [u8], label: &'a str, msg: Message| -> Element<'a, Message> {
+            let p = pal.clone();
+            reticle(
+                button(
+                    row![
+                        icons::icon(icon_bytes, 15.0, pal.accent_solid),
+                        text(label)
+                            .size(13)
+                            .font(FONT_LORA_REGULAR)
+                            .color(pal.txt_primary),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([8, 10])
+                .style(move |_t, s| p.ghost_btn_style(s))
+                .on_press(msg),
+                pal.accent_solid,
             )
-            .width(Length::Fill)
-            .padding([8, 10])
-            .style(move |_t, s| p.ghost_btn_style(s))
-            .on_press(msg),
-            pal.accent_solid,
-        )
-    };
+        };
 
     let card = container(
         column![
@@ -260,9 +262,6 @@ pub fn app_menu_overlay<'a, Message: Clone + 'a>(
 pub fn date_picker_overlay<'a, Message: Clone + 'a>(
     pal: &ThemePalette,
     lang: Language,
-    ui_font: Font,
-    ui_semibold: Font,
-    mono_font: Font,
     picker_year: i32,
     picker_month: u32,
     selected_date: (i32, u32, u32),
@@ -276,9 +275,6 @@ pub fn date_picker_overlay<'a, Message: Clone + 'a>(
     let dropdown = date_picker_dropdown(
         pal,
         lang,
-        ui_font,
-        ui_semibold,
-        mono_font,
         picker_year,
         picker_month,
         selected_date,
@@ -293,7 +289,7 @@ pub fn date_picker_overlay<'a, Message: Clone + 'a>(
         pal.is_dark,
         Padding {
             top: 158.0,
-            left: 336.0,
+            left: 360.0,
             right: 0.0,
             bottom: 0.0,
         },
@@ -308,10 +304,6 @@ pub struct SettingsViewProps<'a> {
     pub pal: &'a ThemePalette,
     pub mode: SystemMode,
     pub lang: Language,
-    pub font_choice: FontChoice,
-    pub ui_font: Font,
-    pub ui_semibold: Font,
-    pub mono_font: Font,
     pub auto_save: bool,
     pub auto_save_delay_secs: u64,
     pub stt_model: &'a str,
@@ -326,7 +318,6 @@ pub struct SettingsActions<Message> {
     pub on_close: Message,
     pub on_noop: Message,
     pub on_select_mode: fn(SystemMode) -> Message,
-    pub on_select_font: fn(FontChoice) -> Message,
     pub on_select_language: fn(Language) -> Message,
     pub on_toggle_autosave: fn(bool) -> Message,
     pub on_delay_dec: Message,
@@ -347,8 +338,8 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
     let header = row![
         icons::icon(icons::SETTINGS, 18.0, pal.accent_solid),
         text(I18n::BtnSettings.tr(lang))
-            .size(17)
-            .font(props.ui_semibold)
+            .size(18)
+            .font(FONT_LORA_SEMIBOLD)
             .color(pal.txt_primary),
         Space::new().width(Length::Fill),
         button(icons::icon(icons::CLOSE, 14.0, pal.txt_secondary))
@@ -382,7 +373,7 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
                 Space::new().width(Length::Fill),
                 text(theme_label(m, lang))
                     .size(13)
-                    .font(props.ui_semibold)
+                    .font(FONT_LORA_SEMIBOLD)
                     .color(m_pal.txt_primary),
             ]
             .align_y(Alignment::Center)
@@ -423,7 +414,7 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
     let theme_section = column![
         text(I18n::LblTheme.tr(lang))
             .size(13)
-            .font(props.ui_semibold)
+            .font(FONT_LORA_SEMIBOLD)
             .color(pal.txt_secondary),
         row![
             make_theme_card(SystemMode::Morning),
@@ -440,77 +431,17 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
     ]
     .spacing(8);
 
-    // 2. Typography Selector (Jura / Fira Code)
-    let make_font_card = |fc: FontChoice| -> Element<'a, Message> {
-        let selected = props.font_choice == fc;
-        let pal_f = pal.clone();
-        let name = match fc {
-            FontChoice::Jura => I18n::OptFontJura.tr(lang),
-            FontChoice::FiraCode => I18n::OptFontFiraCode.tr(lang),
-        };
-        let preview_font = fc.regular();
-        let card = container(
-            column![
-                text(name)
-                    .size(13)
-                    .font(fc.semibold())
-                    .color(if selected {
-                        pal.accent_solid
-                    } else {
-                        pal.txt_primary
-                    }),
-                text("Aa Бб 0123 — :: =>")
-                    .size(12)
-                    .font(preview_font)
-                    .color(pal.txt_secondary),
-            ]
-            .spacing(3),
-        )
-        .width(Length::Fill)
-        .padding([8, 12])
-        .style(move |_| pal_f.card_style(selected));
-
-        reticle(
-            button(card)
-                .width(Length::Fill)
-                .padding(0)
-                .style(|_, _| button::Style {
-                    background: None,
-                    border: Border::default(),
-                    shadow: Shadow::default(),
-                    text_color: Color::WHITE,
-                    snap: true,
-                })
-                .on_press((actions.on_select_font)(fc)),
-            pal.accent_solid,
-        )
-    };
-
-    let font_section = column![
-        text(I18n::LblFont.tr(lang))
-            .size(13)
-            .font(props.ui_semibold)
-            .color(pal.txt_secondary),
-        row![
-            make_font_card(FontChoice::Jura),
-            make_font_card(FontChoice::FiraCode),
-        ]
-        .spacing(10)
-        .width(Length::Fill),
-    ]
-    .spacing(8);
-
-    // 3. Language
+    // 2. Language
     let pal_pick = pal.clone();
     let pal_menu = pal.clone();
     let lang_row = row![
         text(I18n::LblLanguage.tr(lang))
             .size(13)
-            .font(props.ui_semibold)
+            .font(FONT_LORA_SEMIBOLD)
             .color(pal.txt_primary)
             .width(Length::Fill),
         pick_list(Language::ALL, Some(lang), actions.on_select_language)
-            .font(props.ui_font)
+            .font(FONT_LORA_REGULAR)
             .text_size(13)
             .padding([7, 12])
             .width(Length::Fixed(190.0))
@@ -520,14 +451,14 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
     .spacing(12)
     .align_y(Alignment::Center);
 
-    // 4. Autosave & Interval
+    // 3. Autosave & Interval
     let pal_tog = pal.clone();
     let pal_dec = pal.clone();
     let pal_inc = pal.clone();
     let autosave_row = row![
         text(I18n::LblAutoSave.tr(lang))
             .size(13)
-            .font(props.ui_semibold)
+            .font(FONT_LORA_SEMIBOLD)
             .color(pal.txt_primary)
             .width(Length::Fill),
         toggler(props.auto_save)
@@ -540,10 +471,10 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
     let interval_row = row![
         text(I18n::LblInterval.tr(lang))
             .size(13)
-            .font(props.ui_font)
+            .font(FONT_LORA_REGULAR)
             .color(pal.txt_secondary)
             .width(Length::Fill),
-        button(text("-").size(13).font(props.mono_font))
+        button(text("-").size(13).font(FONT_LORA_SEMIBOLD))
             .padding([5, 11])
             .style(move |_t, s| pal_dec.secondary_btn_style(s))
             .on_press(actions.on_delay_dec),
@@ -554,11 +485,11 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
                 I18n::LblSeconds.tr(lang)
             ))
             .size(13)
-            .font(props.mono_font)
+            .font(FONT_LORA_REGULAR)
             .color(pal.txt_primary),
         )
         .padding([4, 10]),
-        button(text("+").size(13).font(props.mono_font))
+        button(text("+").size(13).font(FONT_LORA_SEMIBOLD))
             .padding([5, 11])
             .style(move |_t, s| pal_inc.secondary_btn_style(s))
             .on_press(actions.on_delay_inc),
@@ -566,7 +497,7 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
     .spacing(8)
     .align_y(Alignment::Center);
 
-    // 5. Whisper STT
+    // 4. Whisper Offline Dictation
     let model_options: Vec<ModelOption> = AVAILABLE_MODELS
         .iter()
         .map(|m| ModelOption {
@@ -606,7 +537,7 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
                 I18n::BtnDownloadModel.tr(lang)
             })
             .size(12)
-            .font(props.ui_semibold),
+            .font(FONT_LORA_SEMIBOLD),
         ]
         .spacing(7)
         .align_y(Alignment::Center),
@@ -649,18 +580,18 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
         row![
             text(I18n::LblWhisperModel.tr(lang))
                 .size(13)
-                .font(props.ui_semibold)
+                .font(FONT_LORA_SEMIBOLD)
                 .color(pal.txt_primary)
                 .width(Length::Fill),
             text(model_status_txt)
                 .size(11)
-                .font(props.ui_semibold)
+                .font(FONT_LORA_SEMIBOLD)
                 .color(model_status_color),
         ]
         .align_y(Alignment::Center),
         row![
             pick_list(model_options, selected_model_opt, actions.on_select_model)
-                .font(props.ui_font)
+                .font(FONT_LORA_REGULAR)
                 .text_size(12)
                 .padding([7, 10])
                 .width(Length::Fill)
@@ -686,7 +617,7 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
                     .style(move |_| pal_pb.progress_bar_style()),
                 text(format!("{pct}%"))
                     .size(11)
-                    .font(props.mono_font)
+                    .font(FONT_LORA_REGULAR)
                     .color(pal.txt_secondary),
             ]
             .spacing(8)
@@ -698,11 +629,11 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
         row![
             text(I18n::LblSttLanguage.tr(lang))
                 .size(13)
-                .font(props.ui_font)
+                .font(FONT_LORA_REGULAR)
                 .color(pal.txt_secondary)
                 .width(Length::Fill),
             pick_list(stt_lang_options, selected_stt_lang, actions.on_select_stt_lang)
-                .font(props.ui_font)
+                .font(FONT_LORA_REGULAR)
                 .text_size(13)
                 .padding([7, 12])
                 .width(Length::Fixed(190.0))
@@ -713,18 +644,18 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
         .align_y(Alignment::Center),
     );
 
-    // 6. Paths
+    // 5. Storage Paths
     let path_box = |label: &'a str, val: &'a str| -> Element<'a, Message> {
         let pal_p = pal.clone();
         column![
             text(label)
                 .size(12)
-                .font(props.ui_font)
+                .font(FONT_LORA_REGULAR)
                 .color(pal.txt_secondary),
             container(
                 text(val)
-                    .size(11)
-                    .font(props.mono_font)
+                    .size(12)
+                    .font(FONT_LORA_REGULAR)
                     .color(pal.txt_primary),
             )
             .width(Length::Fill)
@@ -747,11 +678,6 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
     let body = scrollable(
         column![
             theme_section,
-            rule::horizontal(1).style({
-                let p = pal.clone();
-                move |_| p.rule_style()
-            }),
-            font_section,
             rule::horizontal(1).style({
                 let p = pal.clone();
                 move |_| p.rule_style()
@@ -794,7 +720,7 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
         .height(Length::Fill),
     )
     .width(Length::Fixed(580.0))
-    .max_height(650.0)
+    .max_height(640.0)
     .padding(18)
     .style(move |_| pal_modal.island_alt_style());
 
@@ -812,9 +738,6 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
 pub fn about_modal<'a, Message: Clone + 'a>(
     pal: &ThemePalette,
     lang: Language,
-    ui_font: Font,
-    ui_semibold: Font,
-    mono_font: Font,
     on_close: Message,
     on_noop: Message,
 ) -> Element<'a, Message> {
@@ -839,7 +762,7 @@ pub fn about_modal<'a, Message: Clone + 'a>(
                 column![
                     text(I18n::AppTitle.tr(lang))
                         .size(19)
-                        .font(ui_semibold)
+                        .font(FONT_LORA_SEMIBOLD)
                         .color(pal.txt_primary),
                     text(format!(
                         "{}: v{}",
@@ -847,7 +770,7 @@ pub fn about_modal<'a, Message: Clone + 'a>(
                         env!("CARGO_PKG_VERSION")
                     ))
                     .size(12)
-                    .font(mono_font)
+                    .font(FONT_LORA_REGULAR)
                     .color(pal.accent_solid),
                 ]
                 .spacing(2)
@@ -864,23 +787,24 @@ pub fn about_modal<'a, Message: Clone + 'a>(
                 move |_| p.rule_style()
             }),
             text(I18n::MsgAboutDescription.tr(lang))
-                .size(13)
-                .font(ui_font)
+                .size(14)
+                .font(FONT_LORA_REGULAR)
+                .line_height(text::LineHeight::Relative(1.6))
                 .color(pal.txt_primary),
             row![
                 text(I18n::LblDeveloperRole.tr(lang))
-                    .size(12)
-                    .font(ui_font)
+                    .size(13)
+                    .font(FONT_LORA_REGULAR)
                     .color(pal.txt_secondary),
                 text("Nindor")
-                    .size(12)
-                    .font(mono_font)
+                    .size(13)
+                    .font(FONT_LORA_SEMIBOLD)
                     .color(pal.accent_solid),
             ]
             .spacing(6),
             text(I18n::MsgCopyright.tr(lang))
                 .size(11)
-                .font(mono_font)
+                .font(FONT_LORA_REGULAR)
                 .color(pal.txt_secondary),
         ]
         .spacing(12),
@@ -903,12 +827,10 @@ pub fn about_modal<'a, Message: Clone + 'a>(
 pub fn confirm_modal<'a, Message: Clone + 'a>(
     pal: &ThemePalette,
     lang: Language,
-    ui_font: Font,
-    ui_semibold: Font,
     dialog: &ConfirmDialog,
     on_cancel: Message,
     on_noop: Message,
-    on_confirm_delete: fn(u64) -> Message,
+    on_confirm_delete: fn(Uuid) -> Message,
     on_save_and_proceed: fn(PendingAction) -> Message,
     on_discard_and_proceed: fn(PendingAction) -> Message,
 ) -> Element<'a, Message> {
@@ -917,18 +839,21 @@ pub fn confirm_modal<'a, Message: Clone + 'a>(
 
     let (title, body, buttons_row): (&'static str, String, Element<'a, Message>) = match dialog {
         ConfirmDialog::DeleteEntry { id, title } => {
-            let entry_label = title.as_str();
             let pal_del = pal.clone();
             let btns = row![
                 Space::new().width(Length::Fill),
-                button(text(I18n::BtnCancel.tr(lang)).size(13).font(ui_font))
-                    .padding([7, 14])
-                    .style(move |_t, s| pal_cancel.secondary_btn_style(s))
-                    .on_press(on_cancel.clone()),
+                button(
+                    text(I18n::BtnCancel.tr(lang))
+                        .size(13)
+                        .font(FONT_LORA_REGULAR)
+                )
+                .padding([7, 14])
+                .style(move |_t, s| pal_cancel.secondary_btn_style(s))
+                .on_press(on_cancel.clone()),
                 button(
                     text(I18n::BtnConfirmDelete.tr(lang))
                         .size(13)
-                        .font(ui_semibold)
+                        .font(FONT_LORA_SEMIBOLD)
                 )
                 .padding([7, 14])
                 .style(move |_t, s| pal_del.danger_btn_style(s))
@@ -939,7 +864,7 @@ pub fn confirm_modal<'a, Message: Clone + 'a>(
 
             (
                 I18n::MsgDeleteConfirmTitle.tr(lang),
-                format!("{} ({})", I18n::MsgDeleteConfirmBody.tr(lang), entry_label),
+                format!("{} ({})", I18n::MsgDeleteConfirmBody.tr(lang), title),
                 btns.into(),
             )
         }
@@ -948,19 +873,31 @@ pub fn confirm_modal<'a, Message: Clone + 'a>(
             let pal_save = pal.clone();
             let btns = row![
                 Space::new().width(Length::Fill),
-                button(text(I18n::BtnCancel.tr(lang)).size(13).font(ui_font))
-                    .padding([7, 12])
-                    .style(move |_t, s| pal_cancel.secondary_btn_style(s))
-                    .on_press(on_cancel.clone()),
-                button(text(I18n::BtnDiscard.tr(lang)).size(13).font(ui_font))
-                    .padding([7, 12])
-                    .style(move |_t, s| pal_disc.danger_ghost_btn_style(s))
-                    .on_press(on_discard_and_proceed(pending.clone())),
+                button(
+                    text(I18n::BtnCancel.tr(lang))
+                        .size(13)
+                        .font(FONT_LORA_REGULAR)
+                )
+                .padding([7, 12])
+                .style(move |_t, s| pal_cancel.secondary_btn_style(s))
+                .on_press(on_cancel.clone()),
+                button(
+                    text(I18n::BtnDiscard.tr(lang))
+                        .size(13)
+                        .font(FONT_LORA_REGULAR)
+                )
+                .padding([7, 12])
+                .style(move |_t, s| pal_disc.danger_ghost_btn_style(s))
+                .on_press(on_discard_and_proceed(pending.clone())),
                 reticle(
-                    button(text(I18n::BtnSave.tr(lang)).size(13).font(ui_semibold))
-                        .padding([7, 14])
-                        .style(move |_t, s| pal_save.primary_btn_style(s))
-                        .on_press(on_save_and_proceed(pending.clone())),
+                    button(
+                        text(I18n::BtnSave.tr(lang))
+                            .size(13)
+                            .font(FONT_LORA_SEMIBOLD)
+                    )
+                    .padding([7, 14])
+                    .style(move |_t, s| pal_save.primary_btn_style(s))
+                    .on_press(on_save_and_proceed(pending.clone())),
                     pal.accent_solid,
                 ),
             ]
@@ -979,11 +916,12 @@ pub fn confirm_modal<'a, Message: Clone + 'a>(
         column![
             text(title)
                 .size(16)
-                .font(ui_semibold)
+                .font(FONT_LORA_SEMIBOLD)
                 .color(pal.txt_primary),
             text(body)
-                .size(13)
-                .font(ui_font)
+                .size(14)
+                .font(FONT_LORA_REGULAR)
+                .line_height(text::LineHeight::Relative(1.5))
                 .color(pal.txt_secondary),
             buttons_row,
         ]
@@ -1008,7 +946,6 @@ pub fn toast_banner<'a, Message: Clone + 'a>(
     pal: &ThemePalette,
     message: &'a str,
     is_error: bool,
-    ui_semibold: Font,
 ) -> Element<'a, Message> {
     let accent = if is_error {
         pal.status_error
@@ -1022,7 +959,7 @@ pub fn toast_banner<'a, Message: Clone + 'a>(
             icons::icon(if is_error { icons::INFO } else { icons::CHECK }, 15.0, accent),
             text(message)
                 .size(13)
-                .font(ui_semibold)
+                .font(FONT_LORA_SEMIBOLD)
                 .color(pal.txt_primary),
         ]
         .spacing(8)

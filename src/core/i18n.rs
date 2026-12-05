@@ -525,9 +525,9 @@ impl I18n {
                 Language::Pl => "Programista:",
             },
             I18n::MsgAboutDescription => match lang {
-                Language::Uk => "Особистий щоденник для думок і нотаток із підтримкою Markdown, календаря, голосових записів та офлайн-диктовки.",
-                Language::En => "Personal journal for thoughts and notes with Markdown, calendar navigation, voice memos, and offline dictation.",
-                Language::Pl => "Osobisty dziennik myśli i notatek z obsługą Markdown, kalendarza, notatek głosowych i dyktowania offline.",
+                Language::Uk => "Особистий щоденник для думок і нотаток із підтримкою Markdown, календаря та офлайн-диктовки.",
+                Language::En => "Personal journal for thoughts and notes with Markdown, calendar navigation, and offline dictation.",
+                Language::Pl => "Osobisty dziennik myśli i notatek z obsługą Markdown, kalendarza i dyktowania offline.",
             },
             I18n::MsgCopyright => match lang {
                 Language::Uk => "© 2026 Nindor. Усі права захищено.",
