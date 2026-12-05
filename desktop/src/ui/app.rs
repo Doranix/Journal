@@ -22,6 +22,15 @@ use crate::core::entry::{Date, Entry};
 use crate::core::i18n::{I18n, Language};
 use crate::core::journal::Journal;
 use crate::core::stt::{download_model, is_model_downloaded, model_path, transcribe_samples};
+use crate::core::storage::{SyncPeer, updates_dir};
+use crate::core::sync::{
+    DEFAULT_PAIRING_TTL_SECS, PairingSession, SyncServerEvent, SyncServerHandle,
+    SyncSessionReport, default_device_name, pair_with_uri, sync_with_peer,
+};
+use crate::core::updater::{
+    AvailableUpdate, DEFAULT_MANIFEST_URL, UpdateApplyOutcome, UpdateCheckResult,
+    apply_desktop_update, check_for_update, detect_desktop_target, download_and_verify_asset,
+};
 use crate::ui::calendar::{calendar_island, next_month, prev_month};
 use crate::ui::design::canvas_bg::AtmosphericBg;
 use crate::ui::design::fonts::{self, FONT_LORA_REGULAR, FONT_LORA_SEMIBOLD};
@@ -33,9 +42,10 @@ use crate::ui::editor::{
     EditorActions, EditorStateView, MdFormat, apply_md_format, view_editor,
 };
 use crate::ui::modals::{
-    ConfirmDialog, ModelOption, PendingAction, SettingsActions, SettingsViewProps, SttLangOption,
-    about_modal, app_menu_overlay, confirm_modal, date_picker_overlay, settings_modal,
-    toast_banner,
+    AboutUpdateProps, ConfirmDialog, ModelOption, PendingAction, SettingsActions,
+    SettingsViewProps, SttLangOption, SyncModalActions, SyncModalProps, about_modal,
+    app_menu_overlay, confirm_modal, date_picker_overlay, settings_modal, sync_modal,
+    toast_banner, update_banner_island,
 };
 
 const APP_ICON_PNG: &[u8] = include_bytes!("../data/assets/Journal_Icon.png");
@@ -72,10 +82,18 @@ pub struct AppState {
     autosave_seq: u64,
 
     menu_open: bool,
+    sync_open: bool,
     settings_open: bool,
     about_open: bool,
     confirm_dialog: Option<ConfirmDialog>,
     toast: Option<(String, bool, Instant)>,
+
+    sync_peers: Vec<SyncPeer>,
+    sync_server: Option<Arc<SyncServerHandle>>,
+    qr_session: Option<PairingSession>,
+    qr_secs_left: u64,
+    manual_pair_uri: String,
+    sync_busy: bool,
 
     recording_handle: Option<RecordingHandle>,
     recording_started_at: Option<Instant>,
@@ -85,6 +103,14 @@ pub struct AppState {
     downloading_model: Option<String>,
     download_progress_shared: Option<Arc<Mutex<(u64, u64)>>>,
     download_progress: Option<(u64, u64)>,
+
+    checking_updates: bool,
+    available_update: Option<AvailableUpdate>,
+    update_dismissed: bool,
+    update_downloading: bool,
+    update_progress_shared: Option<Arc<Mutex<(u64, u64)>>>,
+    update_progress: Option<(u64, u64)>,
+    update_status_note: Option<String>,
 
     last_titlebar_click: Option<Instant>,
 }
@@ -167,6 +193,32 @@ pub enum Message {
     ExportData,
     ExportFinished(Result<bool, String>),
 
+    // Auto-updates (GitHub latest.json)
+    CheckUpdatesManual,
+    UpdateCheckFinished {
+        manual: bool,
+        result: Result<UpdateCheckResult, String>,
+    },
+    DismissUpdateBanner,
+    StartUpdateInstall,
+    UpdateInstallFinished(Result<UpdateApplyOutcome, String>),
+
+    // LAN Sync & QR Pairing
+    OpenSync,
+    CloseSync,
+    StartQrPairing,
+    CloseQrPairing,
+    SyncServerStarted {
+        open_qr: bool,
+        result: Result<Arc<SyncServerHandle>, String>,
+    },
+    ManualPairUriChanged(String),
+    PairManualSubmit,
+    PairManualFinished(Result<SyncPeer, String>),
+    SyncPeerNow(Uuid),
+    SyncPeerFinished(Result<SyncSessionReport, String>),
+    UnpairPeer(Uuid),
+
     // Subscriptions
     Tick(Instant),
     KeyboardEvent(keyboard::Event),
@@ -180,6 +232,10 @@ impl AppState {
         let now = Date::now();
 
         let first_id = journal.entries.first().map(|e| e.id);
+        let sync_peers = journal.list_peers().unwrap_or_default();
+        let has_peers = !sync_peers.is_empty();
+        let storage_for_sync = journal.storage().clone();
+
         let mut state = Self {
             journal,
             config,
@@ -206,10 +262,17 @@ impl AppState {
             picker_month: now.month(),
             autosave_seq: 0,
             menu_open: false,
+            sync_open: false,
             settings_open: false,
             about_open: false,
             confirm_dialog: None,
             toast: None,
+            sync_peers,
+            sync_server: None,
+            qr_session: None,
+            qr_secs_left: 0,
+            manual_pair_uri: String::new(),
+            sync_busy: false,
             recording_handle: None,
             recording_started_at: None,
             recording_secs: 0,
@@ -217,6 +280,13 @@ impl AppState {
             downloading_model: None,
             download_progress_shared: None,
             download_progress: None,
+            checking_updates: true,
+            available_update: None,
+            update_dismissed: false,
+            update_downloading: false,
+            update_progress_shared: None,
+            update_progress: None,
+            update_status_note: None,
             last_titlebar_click: None,
         };
 
@@ -224,7 +294,35 @@ impl AppState {
             state.sync_draft_from_entry(id);
         }
 
-        (state, Task::none())
+        let boot_update_check = Task::perform(
+            async move {
+                let target = detect_desktop_target();
+                check_for_update(env!("CARGO_PKG_VERSION"), DEFAULT_MANIFEST_URL, &target).await
+            },
+            |result| Message::UpdateCheckFinished {
+                manual: false,
+                result,
+            },
+        );
+
+        // Standalone-first: only start background LAN sync listener once at least 1 peer is paired.
+        let boot_sync_task = if has_peers {
+            Task::perform(
+                async move {
+                    SyncServerHandle::start(storage_for_sync, default_device_name(), None)
+                        .await
+                        .map(Arc::new)
+                },
+                |result| Message::SyncServerStarted {
+                    open_qr: false,
+                    result,
+                },
+            )
+        } else {
+            Task::none()
+        };
+
+        (state, Task::batch([boot_update_check, boot_sync_task]))
     }
 
     fn title(&self) -> String {
@@ -243,9 +341,11 @@ impl AppState {
 
         if self.recording_handle.is_some()
             || self.downloading_model.is_some()
+            || self.update_downloading
+            || self.sync_server.is_some()
             || self.toast.is_some()
         {
-            subs.push(iced::time::every(Duration::from_millis(200)).map(Message::Tick));
+            subs.push(iced::time::every(Duration::from_millis(250)).map(Message::Tick));
         }
 
         Subscription::batch(subs)
@@ -280,6 +380,38 @@ impl AppState {
 
     fn show_toast(&mut self, msg: impl Into<String>, is_error: bool) {
         self.toast = Some((msg.into(), is_error, Instant::now()));
+    }
+
+    fn reload_after_sync(&mut self) {
+        self.sync_peers = self.journal.list_peers().unwrap_or_default();
+        if self.journal.reload().is_ok() {
+            if let Some(sel) = self.selected_id {
+                if self.journal.entries.iter().any(|e| e.id == sel) {
+                    if !self.is_dirty {
+                        self.sync_draft_from_entry(sel);
+                    }
+                } else {
+                    self.selected_id = self.journal.entries.first().map(|e| e.id);
+                    if let Some(next_id) = self.selected_id {
+                        self.sync_draft_from_entry(next_id);
+                    } else {
+                        self.is_editing = false;
+                        self.is_dirty = false;
+                        self.markdown_items.clear();
+                    }
+                }
+            } else if let Some(first_id) = self.journal.entries.first().map(|e| e.id) {
+                self.sync_draft_from_entry(first_id);
+            }
+        }
+    }
+
+    fn stop_sync_server_if_standalone(&mut self) {
+        if self.qr_session.is_none() && !self.journal.has_paired_peers() {
+            if let Some(srv) = self.sync_server.take() {
+                srv.stop();
+            }
+        }
     }
 
     fn persist_config(&mut self) {
@@ -964,6 +1096,328 @@ impl AppState {
                 Task::none()
             }
 
+            // --- Auto-Updates (GitHub latest.json) ---
+            Message::CheckUpdatesManual => {
+                if self.checking_updates || self.update_downloading {
+                    return Task::none();
+                }
+                self.checking_updates = true;
+                self.update_status_note = None;
+                Task::perform(
+                    async move {
+                        let target = detect_desktop_target();
+                        check_for_update(env!("CARGO_PKG_VERSION"), DEFAULT_MANIFEST_URL, &target)
+                            .await
+                    },
+                    |result| Message::UpdateCheckFinished {
+                        manual: true,
+                        result,
+                    },
+                )
+            }
+            Message::UpdateCheckFinished { manual, result } => {
+                self.checking_updates = false;
+                let lang = self.config.language;
+                match result {
+                    Ok(UpdateCheckResult::UpdateAvailable(upd)) => {
+                        self.update_dismissed = false;
+                        self.update_status_note = Some(format!(
+                            "{}: v{}",
+                            I18n::MsgUpdateAvailable.tr(lang),
+                            upd.latest_version
+                        ));
+                        self.available_update = Some(upd);
+                    }
+                    Ok(UpdateCheckResult::UpToDate { .. }) => {
+                        self.available_update = None;
+                        if manual {
+                            let msg = format!(
+                                "{} (v{})",
+                                I18n::MsgUpdateUpToDate.tr(lang),
+                                env!("CARGO_PKG_VERSION")
+                            );
+                            self.update_status_note = Some(msg.clone());
+                            self.show_toast(msg, false);
+                        }
+                    }
+                    Err(e) => {
+                        if manual {
+                            self.update_status_note = Some(e.clone());
+                            self.show_toast(e, true);
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::DismissUpdateBanner => {
+                self.update_dismissed = true;
+                Task::none()
+            }
+            Message::StartUpdateInstall => {
+                if self.update_downloading {
+                    return Task::none();
+                }
+                let Some(upd) = self.available_update.clone() else {
+                    return Task::none();
+                };
+                let Some(asset) = upd.asset.clone() else {
+                    open_external_url(&upd.release_url);
+                    return Task::none();
+                };
+
+                let progress_shared = Arc::new(Mutex::new((0_u64, asset.size)));
+                let prog_bg = Arc::clone(&progress_shared);
+                self.update_downloading = true;
+                self.update_dismissed = false;
+                self.update_progress_shared = Some(progress_shared);
+                self.update_progress = Some((0, asset.size));
+                let install_kind = upd.install_kind.clone();
+                let release_url = upd.release_url.clone();
+
+                Task::perform(
+                    async move {
+                        let dest = updates_dir();
+                        let downloaded = download_and_verify_asset(
+                            env!("CARGO_PKG_VERSION"),
+                            &asset,
+                            &dest,
+                            move |done, total| {
+                                if let Ok(mut g) = prog_bg.lock() {
+                                    *g = (done, total);
+                                }
+                            },
+                        )
+                        .await?;
+                        apply_desktop_update(&downloaded, &install_kind, &release_url)
+                    },
+                    Message::UpdateInstallFinished,
+                )
+            }
+            Message::UpdateInstallFinished(res) => {
+                self.update_downloading = false;
+                self.update_progress_shared = None;
+                self.update_progress = None;
+                let lang = self.config.language;
+                match res {
+                    Ok(UpdateApplyOutcome::Restarting) => {
+                        self.show_toast(I18n::MsgUpdateRestarting.tr(lang), false);
+                        return iced::exit();
+                    }
+                    Ok(UpdateApplyOutcome::InstallerLaunched(_)) => {
+                        self.show_toast(I18n::MsgUpdateInstallerLaunched.tr(lang), false);
+                        return iced::exit();
+                    }
+                    Ok(UpdateApplyOutcome::DownloadedTo(path)) => {
+                        self.show_toast(
+                            format!(
+                                "{}: {}",
+                                I18n::MsgUpdateDownloaded.tr(lang),
+                                path.display()
+                            ),
+                            false,
+                        );
+                    }
+                    Ok(UpdateApplyOutcome::OpenReleaseUrl(url)) => {
+                        open_external_url(&url);
+                    }
+                    Err(e) => {
+                        self.show_toast(e, true);
+                    }
+                }
+                Task::none()
+            }
+
+            // --- LAN Sync & QR Pairing ---
+            Message::OpenSync => {
+                self.menu_open = false;
+                self.settings_open = false;
+                self.about_open = false;
+                self.sync_peers = self.journal.list_peers().unwrap_or_default();
+                self.sync_open = true;
+                Task::none()
+            }
+            Message::CloseSync => {
+                self.sync_open = false;
+                self.qr_session = None;
+                self.qr_secs_left = 0;
+                if let Some(ref srv) = self.sync_server {
+                    srv.close_pairing_window();
+                }
+                self.stop_sync_server_if_standalone();
+                Task::none()
+            }
+            Message::StartQrPairing => {
+                if let Some(ref srv) = self.sync_server {
+                    match srv.open_pairing_window(DEFAULT_PAIRING_TTL_SECS) {
+                        Ok(session) => {
+                            self.qr_secs_left = DEFAULT_PAIRING_TTL_SECS;
+                            self.qr_session = Some(session);
+                        }
+                        Err(e) => self.show_toast(e, true),
+                    }
+                    return Task::none();
+                }
+                self.sync_busy = true;
+                let storage = self.journal.storage().clone();
+                Task::perform(
+                    async move {
+                        SyncServerHandle::start(storage, default_device_name(), None)
+                            .await
+                            .map(Arc::new)
+                    },
+                    |result| Message::SyncServerStarted {
+                        open_qr: true,
+                        result,
+                    },
+                )
+            }
+            Message::CloseQrPairing => {
+                self.qr_session = None;
+                self.qr_secs_left = 0;
+                if let Some(ref srv) = self.sync_server {
+                    srv.close_pairing_window();
+                }
+                self.stop_sync_server_if_standalone();
+                Task::none()
+            }
+            Message::SyncServerStarted { open_qr, result } => {
+                self.sync_busy = false;
+                match result {
+                    Ok(srv) => {
+                        if open_qr {
+                            match srv.open_pairing_window(DEFAULT_PAIRING_TTL_SECS) {
+                                Ok(session) => {
+                                    self.qr_secs_left = DEFAULT_PAIRING_TTL_SECS;
+                                    self.qr_session = Some(session);
+                                }
+                                Err(e) => self.show_toast(e, true),
+                            }
+                        }
+                        self.sync_server = Some(srv);
+                    }
+                    Err(e) => {
+                        if open_qr {
+                            self.show_toast(e, true);
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::ManualPairUriChanged(val) => {
+                self.manual_pair_uri = val;
+                Task::none()
+            }
+            Message::PairManualSubmit => {
+                let uri = self.manual_pair_uri.trim().to_string();
+                if uri.is_empty() || self.sync_busy {
+                    return Task::none();
+                }
+                self.sync_busy = true;
+                let storage = self.journal.storage().clone();
+                Task::perform(
+                    async move { pair_with_uri(&storage, &default_device_name(), &uri).await },
+                    Message::PairManualFinished,
+                )
+            }
+            Message::PairManualFinished(res) => {
+                self.sync_busy = false;
+                let lang = self.config.language;
+                match res {
+                    Ok(peer) => {
+                        self.manual_pair_uri.clear();
+                        self.sync_peers = self.journal.list_peers().unwrap_or_default();
+                        self.show_toast(
+                            format!(
+                                "{}: {}",
+                                I18n::MsgSyncPairedSuccess.tr(lang),
+                                peer.device_name
+                            ),
+                            false,
+                        );
+                        // Ensure local sync listener is running now that a peer is paired
+                        if self.sync_server.is_none() {
+                            let storage = self.journal.storage().clone();
+                            return Task::perform(
+                                async move {
+                                    SyncServerHandle::start(storage, default_device_name(), None)
+                                        .await
+                                        .map(Arc::new)
+                                },
+                                |result| Message::SyncServerStarted {
+                                    open_qr: false,
+                                    result,
+                                },
+                            );
+                        }
+                    }
+                    Err(e) => self.show_toast(e, true),
+                }
+                Task::none()
+            }
+            Message::SyncPeerNow(peer_id) => {
+                if self.sync_busy {
+                    return Task::none();
+                }
+                let Some(peer) = self
+                    .sync_peers
+                    .iter()
+                    .find(|p| p.peer_id == peer_id)
+                    .cloned()
+                else {
+                    return Task::none();
+                };
+                self.sync_busy = true;
+                let storage = self.journal.storage().clone();
+                Task::perform(
+                    async move { sync_with_peer(&storage, &peer).await },
+                    Message::SyncPeerFinished,
+                )
+            }
+            Message::SyncPeerFinished(res) => {
+                self.sync_busy = false;
+                let lang = self.config.language;
+                match res {
+                    Ok(report) => {
+                        self.reload_after_sync();
+                        let total = report.local_applied.total_changes()
+                            + report.remote_applied.total_changes();
+                        if total == 0 {
+                            self.show_toast(
+                                format!(
+                                    "{} ({})",
+                                    I18n::MsgSyncNoChanges.tr(lang),
+                                    report.peer_name
+                                ),
+                                false,
+                            );
+                        } else {
+                            self.show_toast(
+                                format!(
+                                    "{}: {} (+{}, ~{}, -{})",
+                                    I18n::MsgSyncCompleted.tr(lang),
+                                    report.peer_name,
+                                    report.local_applied.added,
+                                    report.local_applied.updated,
+                                    report.local_applied.deleted
+                                ),
+                                false,
+                            );
+                        }
+                    }
+                    Err(e) => self.show_toast(e, true),
+                }
+                Task::none()
+            }
+            Message::UnpairPeer(peer_id) => {
+                if let Err(e) = self.journal.storage().remove_peer(peer_id) {
+                    self.show_toast(e, true);
+                } else {
+                    self.sync_peers = self.journal.list_peers().unwrap_or_default();
+                    self.stop_sync_server_if_standalone();
+                }
+                Task::none()
+            }
+
             // --- Subscriptions ---
             Message::Tick(now) => {
                 if let Some(started) = self.recording_started_at {
@@ -973,6 +1427,65 @@ impl AppState {
                 if let Some(ref shared) = self.download_progress_shared {
                     if let Ok(g) = shared.lock() {
                         self.download_progress = Some(*g);
+                    }
+                }
+
+                if let Some(ref shared) = self.update_progress_shared {
+                    if let Ok(g) = shared.lock() {
+                        self.update_progress = Some(*g);
+                    }
+                }
+
+                if let Some(ref session) = self.qr_session {
+                    if now >= session.expires_at {
+                        self.qr_session = None;
+                        self.qr_secs_left = 0;
+                        if let Some(ref srv) = self.sync_server {
+                            srv.close_pairing_window();
+                        }
+                        self.stop_sync_server_if_standalone();
+                    } else {
+                        self.qr_secs_left = session.expires_at.duration_since(now).as_secs();
+                    }
+                }
+
+                let incoming_events = self
+                    .sync_server
+                    .as_ref()
+                    .map(|s| s.drain_events())
+                    .unwrap_or_default();
+                let lang = self.config.language;
+                for ev in incoming_events {
+                    match ev {
+                        SyncServerEvent::Paired(peer) => {
+                            self.qr_session = None;
+                            self.qr_secs_left = 0;
+                            self.sync_peers = self.journal.list_peers().unwrap_or_default();
+                            self.show_toast(
+                                format!(
+                                    "{}: {}",
+                                    I18n::MsgSyncPairedSuccess.tr(lang),
+                                    peer.device_name
+                                ),
+                                false,
+                            );
+                        }
+                        SyncServerEvent::Synced { peer_name, stats } => {
+                            self.reload_after_sync();
+                            if stats.total_changes() > 0 {
+                                self.show_toast(
+                                    format!(
+                                        "{}: {} (+{}, ~{}, -{})",
+                                        I18n::MsgSyncCompleted.tr(lang),
+                                        peer_name,
+                                        stats.added,
+                                        stats.updated,
+                                        stats.deleted
+                                    ),
+                                    false,
+                                );
+                            }
+                        }
                     }
                 }
 
@@ -1012,6 +1525,8 @@ impl AppState {
                     } else if matches!(key, keyboard::Key::Named(Named::Escape)) {
                         if self.confirm_dialog.is_some() {
                             self.confirm_dialog = None;
+                        } else if self.sync_open {
+                            return self.update(Message::CloseSync);
                         } else if self.about_open {
                             self.about_open = false;
                         } else if self.settings_open {
@@ -1049,21 +1564,36 @@ impl AppState {
         let sidebar = self.view_sidebar(pal, lang);
         let workspace = self.view_workspace(pal, lang);
 
-        let shell = container(
-            column![
-                titlebar,
-                row![sidebar, workspace]
-                    .spacing(10)
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            ]
+        let mut main_col = column![titlebar]
             .spacing(10)
             .width(Length::Fill)
-            .height(Length::Fill),
-        )
-        .padding(10)
-        .width(Length::Fill)
-        .height(Length::Fill);
+            .height(Length::Fill);
+
+        if let Some(ref upd) = self.available_update {
+            if !self.update_dismissed || self.update_downloading {
+                main_col = main_col.push(update_banner_island(
+                    pal,
+                    lang,
+                    upd,
+                    self.update_downloading,
+                    self.update_progress,
+                    Message::StartUpdateInstall,
+                    Message::DismissUpdateBanner,
+                ));
+            }
+        }
+
+        main_col = main_col.push(
+            row![sidebar, workspace]
+                .spacing(10)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        );
+
+        let shell = container(main_col)
+            .padding(10)
+            .width(Length::Fill)
+            .height(Length::Fill);
 
         let bg = canvas(AtmosphericBg {
             mode: self.config.theme,
@@ -1104,8 +1634,35 @@ impl AppState {
                 Message::SelectTheme,
                 Message::ImportData,
                 Message::ExportData,
+                Message::OpenSync,
                 Message::OpenSettings,
                 Message::OpenAbout,
+            ));
+        }
+
+        if self.sync_open {
+            layers.push(sync_modal(
+                SyncModalProps {
+                    pal,
+                    lang,
+                    peers: &self.sync_peers,
+                    server_endpoint: self.sync_server.as_ref().map(|s| s.local_endpoint()),
+                    qr_svg: self.qr_session.as_ref().map(|s| s.qr_svg.as_str()),
+                    qr_uri: self.qr_session.as_ref().map(|s| s.uri.as_str()),
+                    qr_secs_left: self.qr_secs_left,
+                    manual_uri: &self.manual_pair_uri,
+                    busy: self.sync_busy,
+                },
+                SyncModalActions {
+                    on_close: Message::CloseSync,
+                    on_noop: Message::Noop,
+                    on_show_qr: Message::StartQrPairing,
+                    on_close_qr: Message::CloseQrPairing,
+                    on_sync_peer: Message::SyncPeerNow,
+                    on_unpair_peer: Message::UnpairPeer,
+                    on_manual_uri_change: Message::ManualPairUriChanged,
+                    on_pair_manual: Message::PairManualSubmit,
+                },
             ));
         }
 
@@ -1143,6 +1700,14 @@ impl AppState {
             layers.push(about_modal(
                 pal,
                 lang,
+                AboutUpdateProps {
+                    checking: self.checking_updates,
+                    available: self.available_update.as_ref(),
+                    downloading: self.update_downloading,
+                    status_note: self.update_status_note.as_deref(),
+                },
+                Message::CheckUpdatesManual,
+                Message::StartUpdateInstall,
                 Message::CloseAbout,
                 Message::Noop,
             ));

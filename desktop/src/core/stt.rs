@@ -57,7 +57,7 @@ where
     let tmp_path = models_dir().join(format!("{filename}.part"));
 
     let client = reqwest::Client::builder()
-        .user_agent("Journal-Desktop/2.0")
+        .user_agent(format!("Journal-Desktop/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
 

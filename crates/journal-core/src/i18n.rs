@@ -48,20 +48,25 @@ pub enum I18n {
     BtnToday,
     BtnPreview,
     BtnEdit,
-    BtnRecordVoice,
-    BtnStopRecording,
     BtnDictate,
     BtnStopDictate,
-    BtnTranscribe,
     BtnDownloadModel,
-    BtnDeleteVoice,
-    BtnPlay,
-    BtnPause,
+    BtnCheckUpdates,
+    BtnUpdateNow,
+    BtnLater,
+    BtnOpenRelease,
+    BtnSync,
+    BtnShowQr,
+    BtnCloseQr,
+    BtnSyncNow,
+    BtnUnpair,
+    BtnPairByCode,
 
     // 3. Підказки (Placeholders)
     PlaceholderSearch,
     PlaceholderTitle,
     PlaceholderContent,
+    PlaceholderPairUri,
 
     // 4. Повідомлення та порожні стани
     MsgNoEntries,
@@ -84,8 +89,18 @@ pub enum I18n {
     MsgModelMissing,
     MsgModelReady,
     MsgModelDownloading,
-    MsgVoiceNotes,
-    MsgTranscript,
+    MsgUpdateAvailable,
+    MsgUpdateChecking,
+    MsgUpdateUpToDate,
+    MsgUpdateDownloading,
+    MsgUpdateRestarting,
+    MsgUpdateDownloaded,
+    MsgUpdateInstallerLaunched,
+    MsgSyncStandalone,
+    MsgSyncQrHint,
+    MsgSyncPairedSuccess,
+    MsgSyncCompleted,
+    MsgSyncNoChanges,
 
     // 5. Альтернативні тексти (Alt Attributes)
     AltMenu,
@@ -97,7 +112,7 @@ pub enum I18n {
     AltEditEntry,
     AltDeleteEntry,
 
-    // 6. Випадаючий список зміни теми
+    // 6. Теми
     OptThemeDay,
     OptThemeEvening,
     OptThemeNight,
@@ -106,9 +121,6 @@ pub enum I18n {
     // 7. Налаштування
     LblTheme,
     LblLanguage,
-    LblFont,
-    OptFontJura,
-    OptFontFiraCode,
     LblAutoSave,
     LblInterval,
     LblSeconds,
@@ -129,6 +141,13 @@ pub enum I18n {
     LblDate,
     LblTime,
     LblCalendarFilter,
+
+    // 10. Локальна синхронізація
+    LblSyncTitle,
+    LblPairedDevices,
+    LblLocalAddress,
+    LblManualPair,
+    LblNeverSynced,
 }
 
 impl I18n {
@@ -209,16 +228,6 @@ impl I18n {
                 Language::En => "Edit",
                 Language::Pl => "Edytuj",
             },
-            I18n::BtnRecordVoice => match lang {
-                Language::Uk => "Голосова",
-                Language::En => "Voice memo",
-                Language::Pl => "Notatka głosowa",
-            },
-            I18n::BtnStopRecording => match lang {
-                Language::Uk => "Стоп запис",
-                Language::En => "Stop",
-                Language::Pl => "Stop",
-            },
             I18n::BtnDictate => match lang {
                 Language::Uk => "Диктувати",
                 Language::En => "Dictate",
@@ -229,30 +238,60 @@ impl I18n {
                 Language::En => "Transcribe",
                 Language::Pl => "Rozpoznaj",
             },
-            I18n::BtnTranscribe => match lang {
-                Language::Uk => "У текст",
-                Language::En => "To text",
-                Language::Pl => "Na tekst",
-            },
             I18n::BtnDownloadModel => match lang {
                 Language::Uk => "Завантажити модель",
                 Language::En => "Download model",
                 Language::Pl => "Pobierz model",
             },
-            I18n::BtnDeleteVoice => match lang {
-                Language::Uk => "Видалити аудіо",
-                Language::En => "Delete audio",
-                Language::Pl => "Usuń audio",
+            I18n::BtnCheckUpdates => match lang {
+                Language::Uk => "Перевірити оновлення",
+                Language::En => "Check for updates",
+                Language::Pl => "Sprawdź aktualizacje",
             },
-            I18n::BtnPlay => match lang {
-                Language::Uk => "Відтворити",
-                Language::En => "Play",
-                Language::Pl => "Odtwórz",
+            I18n::BtnUpdateNow => match lang {
+                Language::Uk => "Оновити",
+                Language::En => "Update",
+                Language::Pl => "Aktualizuj",
             },
-            I18n::BtnPause => match lang {
-                Language::Uk => "Пауза",
-                Language::En => "Pause",
-                Language::Pl => "Pauza",
+            I18n::BtnLater => match lang {
+                Language::Uk => "Пізніше",
+                Language::En => "Later",
+                Language::Pl => "Później",
+            },
+            I18n::BtnOpenRelease => match lang {
+                Language::Uk => "Відкрити реліз",
+                Language::En => "Open release",
+                Language::Pl => "Otwórz wydanie",
+            },
+            I18n::BtnSync => match lang {
+                Language::Uk => "Синхронізація (LAN)",
+                Language::En => "LAN Sync",
+                Language::Pl => "Synchronizacja (LAN)",
+            },
+            I18n::BtnShowQr => match lang {
+                Language::Uk => "Показати QR-код",
+                Language::En => "Show QR code",
+                Language::Pl => "Pokaż kod QR",
+            },
+            I18n::BtnCloseQr => match lang {
+                Language::Uk => "Скасувати QR",
+                Language::En => "Close QR",
+                Language::Pl => "Zamknij QR",
+            },
+            I18n::BtnSyncNow => match lang {
+                Language::Uk => "Синхронізувати",
+                Language::En => "Sync now",
+                Language::Pl => "Synchronizuj",
+            },
+            I18n::BtnUnpair => match lang {
+                Language::Uk => "Відв'язати",
+                Language::En => "Unpair",
+                Language::Pl => "Rozłącz",
+            },
+            I18n::BtnPairByCode => match lang {
+                Language::Uk => "Прив'язати",
+                Language::En => "Pair",
+                Language::Pl => "Sparuj",
             },
 
             I18n::PlaceholderSearch => match lang {
@@ -269,6 +308,11 @@ impl I18n {
                 Language::Uk => "Запишіть свої думки... (підтримується Markdown)",
                 Language::En => "Write your thoughts... (Markdown supported)",
                 Language::Pl => "Zapisz swoje myśli... (obsługuje Markdown)",
+            },
+            I18n::PlaceholderPairUri => match lang {
+                Language::Uk => "Вставте journal-pair://v1?... з іншого пристрою",
+                Language::En => "Paste journal-pair://v1?... from another device",
+                Language::Pl => "Wklej journal-pair://v1?... z innego urządzenia",
             },
 
             I18n::MsgNoEntries => match lang {
@@ -302,9 +346,9 @@ impl I18n {
                 Language::Pl => "Usunąć wpis?",
             },
             I18n::MsgDeleteConfirmBody => match lang {
-                Language::Uk => "Цю дію неможливо скасувати. Запис та його голосові нотатки будуть видалені назавжди.",
-                Language::En => "This action cannot be undone. The entry and its voice notes will be permanently deleted.",
-                Language::Pl => "Tej operacji nie można cofnąć. Wpis i jego notatki głosowe zostaną trwale usunięte.",
+                Language::Uk => "Цю дію неможливо скасувати. Запис буде видалено назавжди.",
+                Language::En => "This action cannot be undone. The entry will be permanently deleted.",
+                Language::Pl => "Tej operacji nie można cofnąć. Wpis zostanie trwale usunięty.",
             },
             I18n::MsgUnsavedTitle => match lang {
                 Language::Uk => "Незбережені зміни",
@@ -371,15 +415,65 @@ impl I18n {
                 Language::En => "Downloading model...",
                 Language::Pl => "Pobieranie modelu...",
             },
-            I18n::MsgVoiceNotes => match lang {
-                Language::Uk => "Голосові нотатки",
-                Language::En => "Voice notes",
-                Language::Pl => "Notatki głosowe",
+            I18n::MsgUpdateAvailable => match lang {
+                Language::Uk => "Доступне оновлення",
+                Language::En => "Update available",
+                Language::Pl => "Dostępna aktualizacja",
             },
-            I18n::MsgTranscript => match lang {
-                Language::Uk => "Розшифровка",
-                Language::En => "Transcript",
-                Language::Pl => "Transkrypcja",
+            I18n::MsgUpdateChecking => match lang {
+                Language::Uk => "Перевірка оновлень...",
+                Language::En => "Checking for updates...",
+                Language::Pl => "Sprawdzanie aktualizacji...",
+            },
+            I18n::MsgUpdateUpToDate => match lang {
+                Language::Uk => "У вас найновіша версія",
+                Language::En => "You are on the latest version",
+                Language::Pl => "Masz najnowszą wersję",
+            },
+            I18n::MsgUpdateDownloading => match lang {
+                Language::Uk => "Завантаження оновлення...",
+                Language::En => "Downloading update...",
+                Language::Pl => "Pobieranie aktualizacji...",
+            },
+            I18n::MsgUpdateRestarting => match lang {
+                Language::Uk => "Оновлення встановлено, перезапуск...",
+                Language::En => "Update installed, restarting...",
+                Language::Pl => "Aktualizacja zainstalowana, ponowne uruchamianie...",
+            },
+            I18n::MsgUpdateDownloaded => match lang {
+                Language::Uk => "Пакет оновлення завантажено та перевірено",
+                Language::En => "Update package downloaded and verified",
+                Language::Pl => "Pakiet aktualizacji pobrany i zweryfikowany",
+            },
+            I18n::MsgUpdateInstallerLaunched => match lang {
+                Language::Uk => "Інсталятор оновлення запущено",
+                Language::En => "Update installer launched",
+                Language::Pl => "Uruchomiono instalator aktualizacji",
+            },
+            I18n::MsgSyncStandalone => match lang {
+                Language::Uk => "Автономний режим — прив'яжіть телефон або інший ПК у локальній мережі, щоб увімкнути шифровану синхронізацію.",
+                Language::En => "Standalone mode — pair a phone or another PC on your local Wi-Fi to enable encrypted sync.",
+                Language::Pl => "Tryb autonomiczny — sparuj telefon lub inny komputer w sieci lokalnej, aby włączyć szyfrowaną synchronizację.",
+            },
+            I18n::MsgSyncQrHint => match lang {
+                Language::Uk => "Відскануйте QR-код у додатку Journal на телефоні (одноразовий ключ ChaCha20-Poly1305).",
+                Language::En => "Scan this QR code in Journal on your phone (single-use ChaCha20-Poly1305 key).",
+                Language::Pl => "Zeskanuj kod QR w aplikacji Journal na telefonie (jednorazowy klucz ChaCha20-Poly1305).",
+            },
+            I18n::MsgSyncPairedSuccess => match lang {
+                Language::Uk => "Пристрій успішно прив'язано",
+                Language::En => "Device paired successfully",
+                Language::Pl => "Urządzenie zostało sparowane",
+            },
+            I18n::MsgSyncCompleted => match lang {
+                Language::Uk => "Синхронізацію завершено",
+                Language::En => "Sync completed",
+                Language::Pl => "Synchronizacja zakończona",
+            },
+            I18n::MsgSyncNoChanges => match lang {
+                Language::Uk => "Усе вже актуально",
+                Language::En => "Already up to date",
+                Language::Pl => "Wszystko jest już aktualne",
             },
 
             I18n::AltMenu => match lang {
@@ -453,21 +547,6 @@ impl I18n {
                 Language::Uk => "Мова інтерфейсу",
                 Language::En => "Interface Language",
                 Language::Pl => "Język interfejsu",
-            },
-            I18n::LblFont => match lang {
-                Language::Uk => "Шрифт інтерфейсу",
-                Language::En => "Interface Font",
-                Language::Pl => "Czcionka interfejsu",
-            },
-            I18n::OptFontJura => match lang {
-                Language::Uk => "Jura (геометричний)",
-                Language::En => "Jura (Geometric)",
-                Language::Pl => "Jura (geometryczna)",
-            },
-            I18n::OptFontFiraCode => match lang {
-                Language::Uk => "Fira Code (гравірований моно)",
-                Language::En => "Fira Code (Engraved Mono)",
-                Language::Pl => "Fira Code (grawerowana)",
             },
             I18n::LblAutoSave => match lang {
                 Language::Uk => "Автозбереження чернетки",
@@ -548,6 +627,31 @@ impl I18n {
                 Language::Uk => "Фільтр за датою",
                 Language::En => "Filtered by date",
                 Language::Pl => "Filtr daty",
+            },
+            I18n::LblSyncTitle => match lang {
+                Language::Uk => "Локальна синхронізація (LAN)",
+                Language::En => "Local Network Sync (LAN)",
+                Language::Pl => "Synchronizacja lokalna (LAN)",
+            },
+            I18n::LblPairedDevices => match lang {
+                Language::Uk => "Прив'язані пристрої",
+                Language::En => "Paired devices",
+                Language::Pl => "Sparowane urządzenia",
+            },
+            I18n::LblLocalAddress => match lang {
+                Language::Uk => "Локальна адреса сервера",
+                Language::En => "Local server address",
+                Language::Pl => "Lokalny adres serwera",
+            },
+            I18n::LblManualPair => match lang {
+                Language::Uk => "Або прив'язати вручну за кодом (ПК ↔ ПК)",
+                Language::En => "Or pair manually with a code (PC ↔ PC)",
+                Language::Pl => "Lub sparuj ręcznie za pomocą kodu (PC ↔ PC)",
+            },
+            I18n::LblNeverSynced => match lang {
+                Language::Uk => "ще не синхронізувався",
+                Language::En => "not synced yet",
+                Language::Pl => "jeszcze nie zsynchronizowano",
             },
         }
     }

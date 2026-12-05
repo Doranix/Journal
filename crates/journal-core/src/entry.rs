@@ -1,9 +1,12 @@
 use std::cmp::Ordering;
 use std::fmt;
-use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, TimeZone, Timelike};
+use chrono::{
+    DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat,
+    TimeZone, Timelike,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
-use crate::core::i18n::Language;
+use crate::i18n::Language;
 
 /// Standard ISO-8601 / RFC 3339 timestamp with second precision and timezone offset,
 /// serialized directly as `"2026-12-05T19:28:00+01:00"`.
@@ -20,13 +23,17 @@ pub struct Entry {
     pub content: String,
 }
 
+impl Entry {
+    /// Returns the effective modification timestamp for LWW ordering.
+    pub fn effective_updated_at(&self) -> Date {
+        self.updated_at.unwrap_or(self.date)
+    }
+}
+
 impl Date {
     pub fn now() -> Self {
         let now = Local::now();
-        let truncated = now
-            .with_nanosecond(0)
-            .unwrap_or(now)
-            .fixed_offset();
+        let truncated = now.with_nanosecond(0).unwrap_or(now).fixed_offset();
         Self(truncated)
     }
 
@@ -42,10 +49,7 @@ impl Date {
         let t = NaiveTime::from_hms_opt(hour.min(23), minute.min(59), second.min(59))?;
         let naive = NaiveDateTime::new(d, t);
         let offset = *Local::now().offset();
-        offset
-            .from_local_datetime(&naive)
-            .single()
-            .map(Self)
+        offset.from_local_datetime(&naive).single().map(Self)
     }
 
     pub fn from_ymd_hms_offset(
@@ -60,18 +64,15 @@ impl Date {
         let d = NaiveDate::from_ymd_opt(year, month, day)?;
         let t = NaiveTime::from_hms_opt(hour.min(23), minute.min(59), second.min(59))?;
         let naive = NaiveDateTime::new(d, t);
-        offset
-            .from_local_datetime(&naive)
-            .single()
-            .map(Self)
+        offset.from_local_datetime(&naive).single().map(Self)
     }
 
     /// Parses canonical ISO-8601 `"2026-12-05T19:28:00+01:00"`.
     pub fn parse_iso8601(s: &str) -> Option<Self> {
         let trimmed = s.trim();
-        DateTime::parse_from_rfc3339(trimmed).ok().map(|dt| {
-            Self(dt.with_nanosecond(0).unwrap_or(dt))
-        })
+        DateTime::parse_from_rfc3339(trimmed)
+            .ok()
+            .map(|dt| Self(dt.with_nanosecond(0).unwrap_or(dt)))
     }
 
     /// Parses either strict ISO-8601 or legacy `"YYYY-MM-DD HH:MM"` (for v1 SQLite migration).
@@ -163,7 +164,12 @@ impl Date {
 
     /// Returns `"HH:MM:SS"` for manual time editing
     pub fn time_input_value(&self) -> String {
-        format!("{:02}:{:02}:{:02}", self.hour(), self.minute(), self.second())
+        format!(
+            "{:02}:{:02}:{:02}",
+            self.hour(),
+            self.minute(),
+            self.second()
+        )
     }
 
     /// Human-readable localized date, e.g. `"5 грудня 2026, 19:28"`

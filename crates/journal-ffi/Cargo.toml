@@ -1,0 +1,20 @@
+[package]
+name = "journal-ffi"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "UniFFI bindings exposing journal-core to Android (Kotlin / Jetpack Compose)"
+
+[lib]
+name = "journal_ffi"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+
+[dependencies]
+journal-core = { path = "../journal-core" }
+tokio = { version = "1.53.1", features = ["rt-multi-thread"] }
+uniffi = { version = "0.28", features = ["cli"] }
+uuid = { version = "1", features = ["v7"] }

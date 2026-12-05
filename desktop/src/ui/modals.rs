@@ -3,12 +3,14 @@ use iced::border::Radius;
 use iced::gradient::{self, Gradient};
 use iced::widget::{
     Space, button, column, container, mouse_area, pick_list, progress_bar, row, rule, scrollable,
-    text, toggler,
+    svg, text, text_input, toggler,
 };
 use iced::{Alignment, Background, Border, Color, Degrees, Element, Length, Padding, Shadow};
 use uuid::Uuid;
 use crate::core::i18n::{I18n, Language};
+use crate::core::storage::SyncPeer;
 use crate::core::stt::{AVAILABLE_MODELS, is_model_downloaded};
+use crate::core::updater::AvailableUpdate;
 use crate::ui::calendar::date_picker_dropdown;
 use crate::ui::design::fonts::{FONT_LORA_REGULAR, FONT_LORA_SEMIBOLD};
 use crate::ui::design::icons;
@@ -110,6 +112,7 @@ pub fn app_menu_overlay<'a, Message: Clone + 'a>(
     on_select_mode: fn(SystemMode) -> Message,
     on_import: Message,
     on_export: Message,
+    on_open_sync: Message,
     on_open_settings: Message,
     on_open_about: Message,
 ) -> Element<'a, Message> {
@@ -233,6 +236,7 @@ pub fn app_menu_overlay<'a, Message: Clone + 'a>(
             }),
             menu_item(icons::IMPORT, I18n::BtnImport.tr(lang), on_import),
             menu_item(icons::EXPORT, I18n::BtnExport.tr(lang), on_export),
+            menu_item(icons::SYNC, I18n::BtnSync.tr(lang), on_open_sync),
             menu_item(icons::SETTINGS, I18n::BtnSettings.tr(lang), on_open_settings),
             menu_item(icons::INFO, I18n::BtnAbout.tr(lang), on_open_about),
         ]
@@ -735,15 +739,189 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
     )
 }
 
+pub struct AboutUpdateProps<'a> {
+    pub checking: bool,
+    pub available: Option<&'a AvailableUpdate>,
+    pub downloading: bool,
+    pub status_note: Option<&'a str>,
+}
+
+pub fn update_banner_island<'a, Message: Clone + 'a>(
+    pal: &ThemePalette,
+    lang: Language,
+    update: &'a AvailableUpdate,
+    downloading: bool,
+    progress: Option<(u64, u64)>,
+    on_install: Message,
+    on_dismiss: Message,
+) -> Element<'a, Message> {
+    let pal_box = pal.clone();
+    let pal_btn = pal.clone();
+    let pal_dismiss = pal.clone();
+    let pal_pb = pal.clone();
+
+    let title_str = format!(
+        "{}: v{}",
+        I18n::MsgUpdateAvailable.tr(lang),
+        update.latest_version
+    );
+
+    let mut content_row = row![
+        icons::icon(icons::DOWNLOAD, 15.0, pal.accent_solid),
+        text(title_str)
+            .size(13)
+            .font(FONT_LORA_SEMIBOLD)
+            .color(pal.txt_primary),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    if downloading {
+        let ratio = match progress {
+            Some((done, total)) if total > 0 => (done as f32 / total as f32).clamp(0.0, 1.0),
+            _ => 0.1,
+        };
+        let pct = (ratio * 100.0).round() as u32;
+        content_row = content_row
+            .push(Space::new().width(Length::Fill))
+            .push(
+                text(format!("{} ({pct}%)", I18n::MsgUpdateDownloading.tr(lang)))
+                    .size(12)
+                    .font(FONT_LORA_REGULAR)
+                    .color(pal.txt_secondary),
+            )
+            .push(
+                container(
+                    progress_bar(0.0..=1.0, ratio)
+                        .girth(8)
+                        .style(move |_| pal_pb.progress_bar_style()),
+                )
+                .width(Length::Fixed(160.0)),
+            );
+    } else {
+        if !update.notes.trim().is_empty() {
+            let short_note: String = update
+                .notes
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(72)
+                .collect();
+            content_row = content_row.push(
+                text(short_note)
+                    .size(12)
+                    .font(FONT_LORA_REGULAR)
+                    .color(pal.txt_secondary),
+            );
+        }
+
+        let action_label = if update.asset.is_some() {
+            I18n::BtnUpdateNow.tr(lang)
+        } else {
+            I18n::BtnOpenRelease.tr(lang)
+        };
+
+        content_row = content_row
+            .push(Space::new().width(Length::Fill))
+            .push(reticle(
+                button(
+                    text(action_label)
+                        .size(12)
+                        .font(FONT_LORA_SEMIBOLD),
+                )
+                .padding([6, 14])
+                .style(move |_t, s| pal_btn.primary_btn_style(s))
+                .on_press(on_install),
+                pal.accent_solid,
+            ))
+            .push(
+                button(
+                    text(I18n::BtnLater.tr(lang))
+                        .size(12)
+                        .font(FONT_LORA_REGULAR),
+                )
+                .padding([6, 10])
+                .style(move |_t, s| pal_dismiss.ghost_btn_style(s))
+                .on_press(on_dismiss),
+            );
+    }
+
+    container(content_row)
+        .width(Length::Fill)
+        .padding([8, 14])
+        .style(move |_| {
+            let mut s = pal_box.island_alt_style();
+            s.border.color = pal_box.accent_solid;
+            s
+        })
+        .into()
+}
+
 pub fn about_modal<'a, Message: Clone + 'a>(
     pal: &ThemePalette,
     lang: Language,
+    update_props: AboutUpdateProps<'a>,
+    on_check_updates: Message,
+    on_install_update: Message,
     on_close: Message,
     on_noop: Message,
 ) -> Element<'a, Message> {
     let pal_card = pal.clone();
     let pal_close = pal.clone();
     let pal_badge = pal.clone();
+    let pal_chk = pal.clone();
+    let pal_upd = pal.clone();
+
+    let mut check_btn = button(
+        row![
+            icons::icon(icons::DOWNLOAD, 14.0, pal.accent_solid),
+            text(if update_props.checking {
+                I18n::MsgUpdateChecking.tr(lang)
+            } else {
+                I18n::BtnCheckUpdates.tr(lang)
+            })
+            .size(12)
+            .font(FONT_LORA_SEMIBOLD),
+        ]
+        .spacing(7)
+        .align_y(Alignment::Center),
+    )
+    .padding([7, 12])
+    .style(move |_t, s| pal_chk.secondary_btn_style(s));
+
+    if !update_props.checking && !update_props.downloading {
+        check_btn = check_btn.on_press(on_check_updates);
+    }
+
+    let mut update_row = row![reticle(check_btn, pal.accent_solid)]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
+    if let Some(avail) = update_props.available {
+        let mut install_btn = button(
+            text(if update_props.downloading {
+                I18n::MsgUpdateDownloading.tr(lang).to_string()
+            } else {
+                format!("{} v{}", I18n::BtnUpdateNow.tr(lang), avail.latest_version)
+            })
+            .size(12)
+            .font(FONT_LORA_SEMIBOLD),
+        )
+        .padding([7, 12])
+        .style(move |_t, s| pal_upd.primary_btn_style(s));
+        if !update_props.downloading {
+            install_btn = install_btn.on_press(on_install_update);
+        }
+        update_row = update_row.push(reticle(install_btn, pal.accent_solid));
+    } else if let Some(note) = update_props.status_note {
+        update_row = update_row.push(
+            text(note)
+                .size(12)
+                .font(FONT_LORA_REGULAR)
+                .color(pal.txt_secondary),
+        );
+    }
 
     let card = container(
         column![
@@ -791,6 +969,7 @@ pub fn about_modal<'a, Message: Clone + 'a>(
                 .font(FONT_LORA_REGULAR)
                 .line_height(text::LineHeight::Relative(1.6))
                 .color(pal.txt_primary),
+            update_row,
             row![
                 text(I18n::LblDeveloperRole.tr(lang))
                     .size(13)
@@ -809,7 +988,7 @@ pub fn about_modal<'a, Message: Clone + 'a>(
         ]
         .spacing(12),
     )
-    .width(Length::Fixed(430.0))
+    .width(Length::Fixed(450.0))
     .padding(18)
     .style(move |_| pal_card.island_alt_style());
 
@@ -821,6 +1000,332 @@ pub fn about_modal<'a, Message: Clone + 'a>(
         card.into(),
         on_close,
         on_noop,
+    )
+}
+
+pub struct SyncModalProps<'a> {
+    pub pal: &'a ThemePalette,
+    pub lang: Language,
+    pub peers: &'a [SyncPeer],
+    pub server_endpoint: Option<String>,
+    pub qr_svg: Option<&'a str>,
+    pub qr_uri: Option<&'a str>,
+    pub qr_secs_left: u64,
+    pub manual_uri: &'a str,
+    pub busy: bool,
+}
+
+pub struct SyncModalActions<Message> {
+    pub on_close: Message,
+    pub on_noop: Message,
+    pub on_show_qr: Message,
+    pub on_close_qr: Message,
+    pub on_sync_peer: fn(Uuid) -> Message,
+    pub on_unpair_peer: fn(Uuid) -> Message,
+    pub on_manual_uri_change: fn(String) -> Message,
+    pub on_pair_manual: Message,
+}
+
+pub fn sync_modal<'a, Message: Clone + 'a>(
+    props: SyncModalProps<'a>,
+    actions: SyncModalActions<Message>,
+) -> Element<'a, Message> {
+    let pal = props.pal;
+    let lang = props.lang;
+    let pal_close = pal.clone();
+
+    let header = row![
+        icons::icon(icons::SYNC, 18.0, pal.accent_solid),
+        text(I18n::LblSyncTitle.tr(lang))
+            .size(18)
+            .font(FONT_LORA_SEMIBOLD)
+            .color(pal.txt_primary),
+        Space::new().width(Length::Fill),
+        button(icons::icon(icons::CLOSE, 14.0, pal.txt_secondary))
+            .padding([6, 8])
+            .style(move |_t, s| pal_close.ghost_btn_style(s))
+            .on_press(actions.on_close.clone()),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    let mut content = column![].spacing(14).padding(Padding::from([4, 6]));
+
+    if let Some(ep) = props.server_endpoint {
+        let pal_ep = pal.clone();
+        content = content.push(
+            container(
+                row![
+                    text(I18n::LblLocalAddress.tr(lang))
+                        .size(12)
+                        .font(FONT_LORA_REGULAR)
+                        .color(pal.txt_secondary),
+                    Space::new().width(Length::Fill),
+                    text(ep)
+                        .size(12)
+                        .font(FONT_LORA_SEMIBOLD)
+                        .color(pal.accent_solid),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([8, 12])
+            .style(move |_| pal_ep.card_style(false)),
+        );
+    }
+
+    // 1. Paired devices section
+    content = content.push(
+        text(I18n::LblPairedDevices.tr(lang))
+            .size(13)
+            .font(FONT_LORA_SEMIBOLD)
+            .color(pal.txt_secondary),
+    );
+
+    if props.peers.is_empty() {
+        let pal_empty = pal.clone();
+        content = content.push(
+            container(
+                text(I18n::MsgSyncStandalone.tr(lang))
+                    .size(13)
+                    .font(FONT_LORA_REGULAR)
+                    .line_height(text::LineHeight::Relative(1.55))
+                    .color(pal.txt_secondary),
+            )
+            .width(Length::Fill)
+            .padding(12)
+            .style(move |_| pal_empty.card_style(false)),
+        );
+    } else {
+        for peer in props.peers {
+            let pal_card = pal.clone();
+            let pal_sync = pal.clone();
+            let pal_unpair = pal.clone();
+            let subtitle = match (&peer.last_endpoint, peer.last_synced_at) {
+                (Some(ep), Some(ts)) => format!("{ep} • {}", ts.format_human(lang)),
+                (Some(ep), None) => format!("{ep} • {}", I18n::LblNeverSynced.tr(lang)),
+                (None, Some(ts)) => ts.format_human(lang),
+                (None, None) => I18n::LblNeverSynced.tr(lang).to_string(),
+            };
+            let has_dial_endpoint = peer
+                .last_endpoint
+                .as_deref()
+                .map(|ep| ep.contains(':'))
+                .unwrap_or(false);
+
+            let mut row_btns = row![
+                column![
+                    text(&peer.device_name)
+                        .size(14)
+                        .font(FONT_LORA_SEMIBOLD)
+                        .color(pal.txt_primary),
+                    text(subtitle)
+                        .size(11)
+                        .font(FONT_LORA_REGULAR)
+                        .color(pal.txt_secondary),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+
+            if has_dial_endpoint {
+                let mut sync_btn = button(
+                    row![
+                        icons::icon(icons::SYNC, 13.0, pal.txt_inverse),
+                        text(I18n::BtnSyncNow.tr(lang))
+                            .size(12)
+                            .font(FONT_LORA_SEMIBOLD),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 12])
+                .style(move |_t, s| pal_sync.primary_btn_style(s));
+
+                if !props.busy {
+                    sync_btn = sync_btn.on_press((actions.on_sync_peer)(peer.peer_id));
+                }
+                row_btns = row_btns.push(reticle(sync_btn, pal.accent_solid));
+            }
+
+            let mut unpair_btn = button(
+                text(I18n::BtnUnpair.tr(lang))
+                    .size(12)
+                    .font(FONT_LORA_REGULAR),
+            )
+            .padding([6, 10])
+            .style(move |_t, s| pal_unpair.danger_ghost_btn_style(s));
+            if !props.busy {
+                unpair_btn = unpair_btn.on_press((actions.on_unpair_peer)(peer.peer_id));
+            }
+            row_btns = row_btns.push(unpair_btn);
+
+            content = content.push(
+                container(row_btns)
+                    .width(Length::Fill)
+                    .padding([10, 12])
+                    .style(move |_| pal_card.card_style(false)),
+            );
+        }
+    }
+
+    content = content.push(rule::horizontal(1).style({
+        let p = pal.clone();
+        move |_| p.rule_style()
+    }));
+
+    // 2. QR Code Pairing section
+    if let (Some(qr_svg), Some(qr_uri)) = (props.qr_svg, props.qr_uri) {
+        let pal_close_qr = pal.clone();
+        let pal_uri = pal.clone();
+        let qr_handle = svg::Handle::from_memory(qr_svg.as_bytes().to_vec());
+
+        let qr_box = container(
+            svg(qr_handle)
+                .width(Length::Fixed(210.0))
+                .height(Length::Fixed(210.0)),
+        )
+        .padding(10)
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::WHITE)),
+            border: Border {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.12),
+                width: 1.0,
+                radius: Radius::new(12.0),
+            },
+            ..container::Style::default()
+        });
+
+        content = content.push(
+            column![
+                text(I18n::MsgSyncQrHint.tr(lang))
+                    .size(13)
+                    .font(FONT_LORA_REGULAR)
+                    .line_height(text::LineHeight::Relative(1.5))
+                    .color(pal.txt_primary),
+                container(qr_box).width(Length::Fill).center_x(Length::Fill),
+                row![
+                    text(format!("{}s", props.qr_secs_left))
+                        .size(12)
+                        .font(FONT_LORA_SEMIBOLD)
+                        .color(pal.accent_solid),
+                    Space::new().width(Length::Fill),
+                    button(
+                        text(I18n::BtnCloseQr.tr(lang))
+                            .size(12)
+                            .font(FONT_LORA_REGULAR),
+                    )
+                    .padding([6, 12])
+                    .style(move |_t, s| pal_close_qr.secondary_btn_style(s))
+                    .on_press(actions.on_close_qr),
+                ]
+                .align_y(Alignment::Center),
+                text_input("", qr_uri)
+                    .font(FONT_LORA_REGULAR)
+                    .size(11)
+                    .padding([7, 10])
+                    .width(Length::Fill)
+                    .style(move |_t, s| pal_uri.input_style(s)),
+            ]
+            .spacing(10),
+        );
+    } else {
+        let pal_qr = pal.clone();
+        let mut qr_btn = button(
+            row![
+                icons::icon(icons::QR, 15.0, pal.txt_inverse),
+                text(I18n::BtnShowQr.tr(lang))
+                    .size(13)
+                    .font(FONT_LORA_SEMIBOLD),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([8, 16])
+        .style(move |_t, s| pal_qr.primary_btn_style(s));
+        if !props.busy {
+            qr_btn = qr_btn.on_press(actions.on_show_qr);
+        }
+        content = content.push(reticle(qr_btn, pal.accent_solid));
+    }
+
+    content = content.push(rule::horizontal(1).style({
+        let p = pal.clone();
+        move |_| p.rule_style()
+    }));
+
+    // 3. Manual pairing (PC <-> PC or fallback)
+    let pal_in = pal.clone();
+    let pal_pair = pal.clone();
+    let mut pair_btn = button(
+        text(I18n::BtnPairByCode.tr(lang))
+            .size(12)
+            .font(FONT_LORA_SEMIBOLD),
+    )
+    .padding([8, 14])
+    .style(move |_t, s| pal_pair.secondary_btn_style(s));
+    if !props.busy && !props.manual_uri.trim().is_empty() {
+        pair_btn = pair_btn.on_press(actions.on_pair_manual);
+    }
+
+    content = content.push(
+        column![
+            text(I18n::LblManualPair.tr(lang))
+                .size(12)
+                .font(FONT_LORA_REGULAR)
+                .color(pal.txt_secondary),
+            row![
+                text_input(I18n::PlaceholderPairUri.tr(lang), props.manual_uri)
+                    .on_input(actions.on_manual_uri_change)
+                    .font(FONT_LORA_REGULAR)
+                    .size(12)
+                    .padding([8, 10])
+                    .width(Length::Fill)
+                    .style(move |_t, s| pal_in.input_style(s)),
+                reticle(pair_btn, pal.accent_solid),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(6),
+    );
+
+    let pal_scroll = pal.clone();
+    let body = scrollable(content)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new().width(6).scroller_width(5),
+        ))
+        .spacing(6)
+        .style(move |_t, s| pal_scroll.scrollable_style(s));
+
+    let pal_modal = pal.clone();
+    let card = container(
+        column![
+            header,
+            rule::horizontal(1).style({
+                let p = pal.clone();
+                move |_| p.rule_style()
+            }),
+            body,
+        ]
+        .spacing(12)
+        .height(Length::Fill),
+    )
+    .width(Length::Fixed(560.0))
+    .max_height(660.0)
+    .padding(18)
+    .style(move |_| pal_modal.island_alt_style());
+
+    backdrop_box(
+        true,
+        pal.is_dark,
+        Padding::ZERO,
+        true,
+        card.into(),
+        actions.on_close,
+        actions.on_noop,
     )
 }
 

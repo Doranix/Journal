@@ -1,6 +1,9 @@
+use std::path::Path;
 use uuid::Uuid;
-use crate::core::entry::{Date, Entry};
-use crate::core::storage::{ImportStats, JournalStorage, SqliteStorage};
+use crate::entry::{Date, Entry};
+use crate::storage::{
+    ImportStats, JournalStorage, SqliteStorage, SyncApplyStats, SyncPeer, SyncRecord,
+};
 
 #[derive(Clone)]
 pub struct Journal {
@@ -12,6 +15,17 @@ pub struct Journal {
 impl Journal {
     pub fn load() -> Result<Self, String> {
         let storage = SqliteStorage::open_default()?;
+        let entries = storage.load_all()?;
+        let db_path = storage.db_path.clone();
+        Ok(Self {
+            entries,
+            db_path,
+            storage,
+        })
+    }
+
+    pub fn open_at(path: impl AsRef<Path>) -> Result<Self, String> {
+        let storage = SqliteStorage::open_at(path)?;
         let entries = storage.load_all()?;
         let db_path = storage.db_path.clone();
         Ok(Self {
@@ -33,6 +47,15 @@ impl Journal {
                 }
             }
         }
+    }
+
+    pub fn storage(&self) -> &SqliteStorage {
+        &self.storage
+    }
+
+    pub fn reload(&mut self) -> Result<(), String> {
+        self.entries = self.storage.load_all()?;
+        Ok(())
     }
 
     pub fn add_entry(
@@ -79,6 +102,25 @@ impl Journal {
     pub fn import_entries(&mut self, incoming: Vec<Entry>) -> Result<ImportStats, String> {
         let stats = self.storage.import_entries(incoming)?;
         if stats.added > 0 {
+            self.entries = self.storage.load_all()?;
+        }
+        Ok(stats)
+    }
+
+    pub fn has_paired_peers(&self) -> bool {
+        self.storage.has_paired_peers().unwrap_or(false)
+    }
+
+    pub fn list_peers(&self) -> Result<Vec<SyncPeer>, String> {
+        self.storage.list_peers()
+    }
+
+    pub fn apply_sync_records(
+        &mut self,
+        incoming: Vec<SyncRecord>,
+    ) -> Result<SyncApplyStats, String> {
+        let stats = self.storage.apply_sync_records(incoming)?;
+        if stats.total_changes() > 0 {
             self.entries = self.storage.load_all()?;
         }
         Ok(stats)

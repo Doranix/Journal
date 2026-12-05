@@ -1,11 +1,6 @@
-use std::fs;
-use rfd::FileDialog;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use crate::core::entry::{Date, Entry};
-use crate::core::i18n::{I18n, Language};
-
-pub struct DataManager;
+use crate::entry::{Date, Entry};
 
 pub const EXPORT_FORMAT_VERSION: u32 = 2;
 
@@ -15,64 +10,6 @@ pub struct JsonExportEnvelope {
     pub exported_at: Date,
     pub entries_count: usize,
     pub entries: Vec<Entry>,
-}
-
-impl DataManager {
-    pub fn export_entries(entries: &[Entry], lang: Language) -> Result<bool, String> {
-        let dialog_title = format!("{} - {}", I18n::AppTitle.tr(lang), I18n::BtnExport.tr(lang));
-
-        let Some(path) = FileDialog::new()
-            .set_title(&dialog_title)
-            .add_filter("JSON Backup", &["json"])
-            .add_filter("Markdown Diary", &["md", "txt"])
-            .set_file_name("journal_backup.json")
-            .save_file()
-        else {
-            return Ok(false);
-        };
-
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-
-        let data_to_write = if ext == "json" {
-            export_to_json(entries)?
-        } else {
-            export_to_markdown(entries)
-        };
-
-        fs::write(&path, data_to_write).map_err(|e| format!("Failed to write export file: {e}"))?;
-        Ok(true)
-    }
-
-    pub fn import_entries(lang: Language) -> Result<Option<Vec<Entry>>, String> {
-        let dialog_title = format!("{} - {}", I18n::AppTitle.tr(lang), I18n::BtnImport.tr(lang));
-
-        let Some(path) = FileDialog::new()
-            .set_title(&dialog_title)
-            .add_filter("Supported Formats", &["json", "md", "txt"])
-            .pick_file()
-        else {
-            return Ok(None);
-        };
-
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-
-        let file_content =
-            fs::read_to_string(&path).map_err(|e| format!("Failed to read file: {e}"))?;
-
-        if ext == "json" {
-            parse_json_export(&file_content).map(Some)
-        } else {
-            parse_markdown_export(&file_content).map(Some)
-        }
-    }
 }
 
 pub fn export_to_json(entries: &[Entry]) -> Result<String, String> {
@@ -188,7 +125,9 @@ pub fn parse_markdown_export(input: &str) -> Result<Vec<Entry>, String> {
     }
 
     if !exported_at_valid {
-        return Err("Missing or invalid 'exported_at' ISO-8601 timestamp in Markdown export".to_string());
+        return Err(
+            "Missing or invalid 'exported_at' ISO-8601 timestamp in Markdown export".to_string(),
+        );
     }
     let expected_count = expected_count
         .ok_or_else(|| "Missing or invalid 'entries_count' in Markdown export".to_string())?;
@@ -326,7 +265,6 @@ mod tests {
         let parsed = parse_json_export(&json).unwrap();
         assert_eq!(parsed, entries);
 
-        // Simulate mismatch / truncated export metadata
         let tampered = json.replace("\"entries_count\": 2", "\"entries_count\": 3");
         let err = parse_json_export(&tampered).unwrap_err();
         assert!(err.contains("Integrity check failed"));
@@ -364,7 +302,6 @@ mod tests {
         assert_eq!(parsed[1].title, "");
         assert_eq!(parsed[1].date.to_iso8601(), "2026-12-05T21:10:05+02:00");
 
-        // Truncated Markdown file missing the second entry must fail integrity check
         let cut_pos = md.rfind("\n---\n\n").unwrap();
         let truncated = &md[..cut_pos];
         let err = parse_markdown_export(truncated).unwrap_err();
