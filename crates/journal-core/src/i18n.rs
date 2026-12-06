@@ -61,6 +61,10 @@ pub enum I18n {
     BtnSyncNow,
     BtnUnpair,
     BtnPairByCode,
+    BtnPin,
+    BtnUnpin,
+    BtnImportFolder,
+    BtnExportFolder,
 
     // 3. Підказки (Placeholders)
     PlaceholderSearch,
@@ -148,6 +152,13 @@ pub enum I18n {
     LblLocalAddress,
     LblManualPair,
     LblNeverSynced,
+    LblFirewallHint,
+
+    // 11. Легкі щоденники (нотатники)
+    LblNotebook,
+    OptAllNotebooks,
+    OptDefaultNotebook,
+    PlaceholderNotebook,
 }
 
 impl I18n {
@@ -292,6 +303,26 @@ impl I18n {
                 Language::Uk => "Прив'язати",
                 Language::En => "Pair",
                 Language::Pl => "Sparuj",
+            },
+            I18n::BtnPin => match lang {
+                Language::Uk => "Закріпити",
+                Language::En => "Pin",
+                Language::Pl => "Przypnij",
+            },
+            I18n::BtnUnpin => match lang {
+                Language::Uk => "Відкріпити",
+                Language::En => "Unpin",
+                Language::Pl => "Odepnij",
+            },
+            I18n::BtnImportFolder => match lang {
+                Language::Uk => "Імпорт папки (.md)",
+                Language::En => "Import folder (.md)",
+                Language::Pl => "Import folderu (.md)",
+            },
+            I18n::BtnExportFolder => match lang {
+                Language::Uk => "Експорт у папку (.md)",
+                Language::En => "Export folder (.md)",
+                Language::Pl => "Eksport do folderu (.md)",
             },
 
             I18n::PlaceholderSearch => match lang {
@@ -652,6 +683,31 @@ impl I18n {
                 Language::Uk => "ще не синхронізувався",
                 Language::En => "not synced yet",
                 Language::Pl => "jeszcze nie zsynchronizowano",
+            },
+            I18n::LblFirewallHint => match lang {
+                Language::Uk => "Якщо телефон не підключається — перевірте, що обидва пристрої в одному Wi-Fi та відкритий локальний порт 48721/TCP у фаєрволі.",
+                Language::En => "If your phone times out, ensure both devices share Wi-Fi and allow local TCP port 48721 in your firewall.",
+                Language::Pl => "Jeśli telefon nie może się połączyć, upewnij się, że urządzenia są w jednej sieci Wi-Fi i port 48721/TCP jest otwarty.",
+            },
+            I18n::LblNotebook => match lang {
+                Language::Uk => "Щоденник",
+                Language::En => "Notebook",
+                Language::Pl => "Notatnik",
+            },
+            I18n::OptAllNotebooks => match lang {
+                Language::Uk => "Усі",
+                Language::En => "All",
+                Language::Pl => "Wszystkie",
+            },
+            I18n::OptDefaultNotebook => match lang {
+                Language::Uk => "Особистий",
+                Language::En => "Personal",
+                Language::Pl => "Osobisty",
+            },
+            I18n::PlaceholderNotebook => match lang {
+                Language::Uk => "Особистий (або напр. Робота, Сни)...",
+                Language::En => "Personal (or e.g. Work, Dreams)...",
+                Language::Pl => "Osobisty (lub np. Praca, Sny)...",
             },
         }
     }

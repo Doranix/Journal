@@ -1,8 +1,8 @@
 use std::path::Path;
 use uuid::Uuid;
-use crate::entry::{Date, Entry};
+use crate::entry::{Date, Entry, merge_tags};
 use crate::storage::{
-    ImportStats, JournalStorage, SqliteStorage, SyncApplyStats, SyncPeer, SyncRecord,
+    ImportStats, JournalStorage, SearchHit, SqliteStorage, SyncApplyStats, SyncPeer, SyncRecord,
 };
 
 #[derive(Clone)]
@@ -64,9 +64,22 @@ impl Journal {
         content: String,
         date: Option<Date>,
     ) -> Result<Uuid, String> {
-        let entry = self
-            .storage
-            .create_entry(title, date.unwrap_or_else(Date::now), content)?;
+        self.add_entry_in_notebook(title, content, date, "")
+    }
+
+    pub fn add_entry_in_notebook(
+        &mut self,
+        title: String,
+        content: String,
+        date: Option<Date>,
+        notebook: &str,
+    ) -> Result<Uuid, String> {
+        let entry = self.storage.create_entry_in_notebook(
+            title,
+            date.unwrap_or_else(Date::now),
+            content,
+            notebook,
+        )?;
         let id = entry.id;
         self.entries.push(entry);
         self.sort_entries();
@@ -83,11 +96,59 @@ impl Journal {
         let updated_at = self
             .storage
             .update_entry(id, title.clone(), date, content.clone())?;
+        let tags = merge_tags(&[], &title, &content);
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
             entry.title = title;
             entry.date = date;
             entry.updated_at = Some(updated_at);
             entry.content = content;
+            entry.tags = tags;
+        }
+        self.sort_entries();
+        Ok(())
+    }
+
+    pub fn update_entry_with_notebook(
+        &mut self,
+        id: Uuid,
+        title: String,
+        date: Date,
+        content: String,
+        notebook: &str,
+    ) -> Result<(), String> {
+        let (updated_at, tags, norm_nb) = self.storage.update_entry_with_notebook(
+            id,
+            title.clone(),
+            date,
+            content.clone(),
+            notebook,
+        )?;
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+            entry.title = title;
+            entry.date = date;
+            entry.updated_at = Some(updated_at);
+            entry.content = content;
+            entry.tags = tags;
+            entry.notebook = norm_nb;
+        }
+        self.sort_entries();
+        Ok(())
+    }
+
+    pub fn set_entry_notebook(&mut self, id: Uuid, notebook: &str) -> Result<(), String> {
+        let (updated_at, norm_nb) = self.storage.set_entry_notebook(id, notebook)?;
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+            entry.notebook = norm_nb;
+            entry.updated_at = Some(updated_at);
+        }
+        Ok(())
+    }
+
+    pub fn set_entry_pinned(&mut self, id: Uuid, pinned: bool) -> Result<(), String> {
+        let updated_at = self.storage.set_entry_pinned(id, pinned)?;
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+            entry.is_pinned = pinned;
+            entry.updated_at = Some(updated_at);
         }
         self.sort_entries();
         Ok(())
@@ -105,6 +166,24 @@ impl Journal {
             self.entries = self.storage.load_all()?;
         }
         Ok(stats)
+    }
+
+    pub fn search(
+        &self,
+        query: &str,
+        tag_filter: Option<&str>,
+        notebook_filter: Option<&str>,
+    ) -> Result<Vec<SearchHit>, String> {
+        self.storage
+            .search_entries(query, tag_filter, notebook_filter)
+    }
+
+    pub fn all_tags(&self) -> Vec<(String, usize)> {
+        self.storage.all_tags().unwrap_or_default()
+    }
+
+    pub fn all_notebooks(&self) -> Vec<(String, usize)> {
+        self.storage.all_notebooks().unwrap_or_default()
     }
 
     pub fn has_paired_peers(&self) -> bool {
@@ -127,7 +206,11 @@ impl Journal {
     }
 
     fn sort_entries(&mut self) {
-        self.entries
-            .sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id)));
+        self.entries.sort_by(|a, b| {
+            b.is_pinned
+                .cmp(&a.is_pinned)
+                .then_with(|| b.date.cmp(&a.date))
+                .then_with(|| b.id.cmp(&a.id))
+        });
     }
 }

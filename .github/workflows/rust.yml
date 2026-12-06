@@ -151,6 +151,44 @@ jobs:
           path: dist-windows/*
           if-no-files-found: error
 
+  build-macos:
+    name: Build macOS Installer (.dmg, Apple Silicon)
+    needs: test
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Ensure CMake is installed for whisper-rs
+        run: which cmake || brew install cmake
+
+      - name: Build macOS release binary
+        run: cargo build --release -p Journal --locked
+
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked
+
+      - name: Bundle macOS .dmg / .app
+        run: |
+          (cd desktop && cargo packager --release --formats dmg) || (cd desktop && cargo packager --release --formats app) || true
+          mkdir -p dist-macos
+          cp target/release/Journal dist-macos/Journal-macos-arm64
+          find target/packager -maxdepth 2 -type f -name "*.dmg" -exec cp {} dist-macos/ \; 2>/dev/null || true
+          ls -la dist-macos
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Journal-macos-arm64
+          path: dist-macos/*
+          if-no-files-found: error
+
   build-android:
     name: Build Android APK (ARM64 + ARMv7 via UniFFI)
     needs: test
@@ -241,7 +279,7 @@ jobs:
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [ build-linux, build-windows, build-android ]
+    needs: [ build-linux, build-windows, build-macos, build-android ]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -291,6 +329,10 @@ jobs:
                   return "windows-x86_64-msi"
               if lower.endswith(".zip") and "windows" in lower:
                   return "windows-x86_64-zip"
+              if lower.endswith(".dmg"):
+                  if "x64" in lower or "x86_64" in lower:
+                      return "macos-x86_64-dmg"
+                  return "macos-arm64-dmg"
               if lower.endswith(".apk"):
                   if "arm64" in lower:
                       return "android-arm64-apk"

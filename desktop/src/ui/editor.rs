@@ -141,6 +141,8 @@ pub struct EditorStateView<'a> {
     pub draft_title: &'a str,
     pub draft_date: &'a str,
     pub draft_time: &'a str,
+    pub draft_notebook: &'a str,
+    pub available_notebooks: &'a [String],
     pub editor_content: &'a text_editor::Content,
     pub markdown_items: &'a [markdown::Item],
     pub preview_items: &'a [markdown::Item],
@@ -157,14 +159,18 @@ pub struct EditorActions<Message> {
     pub on_save: Message,
     pub on_cancel_edit: Message,
     pub on_toggle_preview: Message,
+    pub on_toggle_pin: Message,
     pub on_delete_entry: Message,
     pub on_toggle_date_picker: Message,
     pub on_toggle_dictation: Message,
     pub on_title_change: fn(String) -> Message,
     pub on_time_change: fn(String) -> Message,
+    pub on_notebook_change: fn(String) -> Message,
     pub on_editor_action: fn(text_editor::Action) -> Message,
     pub on_md_format: fn(MdFormat) -> Message,
     pub on_link_click: fn(markdown::Uri) -> Message,
+    pub on_select_tag: fn(String) -> Message,
+    pub on_select_notebook: fn(String) -> Message,
 }
 
 pub fn view_editor<'a, Message: Clone + 'a>(
@@ -297,7 +303,9 @@ pub fn view_editor<'a, Message: Clone + 'a>(
         .into()
     } else {
         let pal_edit = pal.clone();
+        let pal_pin = pal.clone();
         let pal_del = pal.clone();
+        let is_pinned = entry.is_pinned;
         row![
             reticle(
                 button(
@@ -313,6 +321,40 @@ pub fn view_editor<'a, Message: Clone + 'a>(
                 .padding([7, 14])
                 .style(move |_t, s| pal_edit.secondary_btn_style(s))
                 .on_press(actions.on_edit),
+                pal.accent_solid,
+            ),
+            reticle(
+                button(
+                    row![
+                        icons::icon(
+                            icons::PIN,
+                            14.0,
+                            if is_pinned {
+                                pal.accent_solid
+                            } else {
+                                pal.txt_secondary
+                            },
+                        ),
+                        text(if is_pinned {
+                            I18n::BtnUnpin.tr(lang)
+                        } else {
+                            I18n::BtnPin.tr(lang)
+                        })
+                        .size(13)
+                        .font(FONT_LORA_REGULAR),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([7, 12])
+                .style(move |_t, s| {
+                    if is_pinned {
+                        pal_pin.active_pill_btn_style(s)
+                    } else {
+                        pal_pin.secondary_btn_style(s)
+                    }
+                })
+                .on_press(actions.on_toggle_pin),
                 pal.accent_solid,
             ),
             reticle(
@@ -498,7 +540,7 @@ pub fn view_editor<'a, Message: Clone + 'a>(
             human_date
         };
 
-        let header = column![
+        let mut header = column![
             meta_row,
             text(heading_text)
                 .size(28)
@@ -507,6 +549,39 @@ pub fn view_editor<'a, Message: Clone + 'a>(
                 .color(pal.txt_primary),
         ]
         .spacing(8);
+
+        if !entry.notebook.is_empty() || !entry.tags.is_empty() {
+            let mut tags_row = row![].spacing(6).align_y(Alignment::Center);
+            if !entry.notebook.is_empty() {
+                let p = pal.clone();
+                let nb_owned = entry.notebook.clone();
+                tags_row = tags_row.push(
+                    button(
+                        text(format!("{} · {}", I18n::LblNotebook.tr(lang), entry.notebook))
+                            .size(11)
+                            .font(FONT_LORA_SEMIBOLD),
+                    )
+                    .padding([3, 9])
+                    .style(move |_t, s| p.secondary_btn_style(s))
+                    .on_press((actions.on_select_notebook)(nb_owned)),
+                );
+            }
+            for tag in &entry.tags {
+                let p = pal.clone();
+                let tag_owned = tag.clone();
+                tags_row = tags_row.push(
+                    button(
+                        text(format!("#{tag}"))
+                            .size(11)
+                            .font(FONT_LORA_SEMIBOLD),
+                    )
+                    .padding([3, 9])
+                    .style(move |_t, s| p.active_pill_btn_style(s))
+                    .on_press((actions.on_select_tag)(tag_owned)),
+                );
+            }
+            header = header.push(tags_row);
+        }
 
         let body_el: Element<'a, Message> = if entry.content.trim().is_empty() {
             container(
@@ -597,6 +672,7 @@ pub fn view_editor<'a, Message: Clone + 'a>(
             pal.accent_solid,
         );
 
+        let pal_nb = pal.clone();
         let time_input = text_input("HH:MM:SS", state.draft_time)
             .on_input(actions.on_time_change)
             .font(FONT_LORA_REGULAR)
@@ -605,21 +681,83 @@ pub fn view_editor<'a, Message: Clone + 'a>(
             .padding([7, 10])
             .style(move |_t, s| pal_time.input_style(s));
 
+        let notebook_input =
+            text_input(I18n::PlaceholderNotebook.tr(lang), state.draft_notebook)
+                .on_input(actions.on_notebook_change)
+                .font(FONT_LORA_REGULAR)
+                .size(13)
+                .width(Length::Fill)
+                .padding([7, 10])
+                .style(move |_t, s| pal_nb.input_style(s));
+
         let meta_row = row![
             text(I18n::LblDate.tr(lang))
                 .size(12)
                 .font(FONT_LORA_REGULAR)
                 .color(pal.txt_secondary),
             date_btn,
-            Space::new().width(8),
+            Space::new().width(6),
             text(I18n::LblTime.tr(lang))
                 .size(12)
                 .font(FONT_LORA_REGULAR)
                 .color(pal.txt_secondary),
             time_input,
+            Space::new().width(6),
+            text(I18n::LblNotebook.tr(lang))
+                .size(12)
+                .font(FONT_LORA_REGULAR)
+                .color(pal.txt_secondary),
+            notebook_input,
         ]
         .spacing(8)
         .align_y(Alignment::Center);
+
+        let mut meta_block = column![meta_row].spacing(6).width(Length::Fill);
+        if !state.available_notebooks.is_empty() {
+            let mut nb_chips = row![].spacing(6).align_y(Alignment::Center);
+            let default_active = state.draft_notebook.trim().is_empty();
+            let p_def = pal.clone();
+            nb_chips = nb_chips.push(
+                button(
+                    text(I18n::OptDefaultNotebook.tr(lang))
+                        .size(11)
+                        .font(FONT_LORA_REGULAR),
+                )
+                .padding([3, 9])
+                .style(move |_t, s| {
+                    if default_active {
+                        p_def.active_pill_btn_style(s)
+                    } else {
+                        p_def.secondary_btn_style(s)
+                    }
+                })
+                .on_press((actions.on_notebook_change)(String::new())),
+            );
+            for nb in state.available_notebooks {
+                let active = state.draft_notebook.trim() == nb.as_str();
+                let p_nb = pal.clone();
+                let nb_owned = nb.clone();
+                nb_chips = nb_chips.push(
+                    button(text(nb.as_str()).size(11).font(FONT_LORA_REGULAR))
+                        .padding([3, 9])
+                        .style(move |_t, s| {
+                            if active {
+                                p_nb.active_pill_btn_style(s)
+                            } else {
+                                p_nb.secondary_btn_style(s)
+                            }
+                        })
+                        .on_press((actions.on_notebook_change)(nb_owned)),
+                );
+            }
+            meta_block = meta_block.push(
+                scrollable(nb_chips)
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::new().width(3).scroller_width(3),
+                    ))
+                    .width(Length::Fill),
+            );
+        }
 
         let title_input = text_input(I18n::PlaceholderTitle.tr(lang), state.draft_title)
             .on_input(actions.on_title_change)
@@ -711,7 +849,7 @@ pub fn view_editor<'a, Message: Clone + 'a>(
         };
 
         let centered_edit = container(
-            column![meta_row, title_input, edit_main]
+            column![meta_block, title_input, edit_main]
                 .spacing(12)
                 .height(Length::Fill)
                 .width(Length::Fill),

@@ -60,6 +60,10 @@ pub struct AppState {
     selected_id: Option<Uuid>,
     search_query: String,
     search_id: Id,
+    selected_tag: Option<String>,
+    selected_notebook: Option<String>,
+    cached_notebooks: Vec<String>,
+    fts_hit_ids: Option<Vec<Uuid>>,
 
     show_calendar: bool,
     cal_year: i32,
@@ -72,6 +76,7 @@ pub struct AppState {
     draft_title: String,
     draft_date: String,
     draft_time: String,
+    draft_notebook: String,
     editor_content: text_editor::Content,
     markdown_items: Vec<markdown::Item>,
     preview_items: Vec<markdown::Item>,
@@ -133,6 +138,10 @@ pub enum Message {
     SelectEntry(Uuid),
     SearchChanged(String),
     ClearSearch,
+    SelectTagFilter(Option<String>),
+    SelectTagFromEntry(String),
+    SelectNotebookFilter(Option<String>),
+    SelectNotebookFromEntry(String),
     ToggleCalendar,
     CalPrevMonth,
     CalNextMonth,
@@ -146,9 +155,11 @@ pub enum Message {
     SaveButtonClicked,
     SaveInPlace,
     TogglePreview,
+    TogglePinActive,
     DeleteEntryClicked,
     TitleChanged(String),
     TimeChanged(String),
+    NotebookChanged(String),
     EditorAction(text_editor::Action),
     ApplyMdFormat(MdFormat),
     LinkClicked(markdown::Uri),
@@ -189,8 +200,10 @@ pub enum Message {
 
     // Data import/export
     ImportData,
+    ImportFolderData,
     ImportFinished(Result<Option<Vec<Entry>>, String>),
     ExportData,
+    ExportFolderData,
     ExportFinished(Result<bool, String>),
 
     // Auto-updates (GitHub latest.json)
@@ -233,6 +246,11 @@ impl AppState {
 
         let first_id = journal.entries.first().map(|e| e.id);
         let sync_peers = journal.list_peers().unwrap_or_default();
+        let cached_notebooks: Vec<String> = journal
+            .all_notebooks()
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
         let has_peers = !sync_peers.is_empty();
         let storage_for_sync = journal.storage().clone();
 
@@ -244,6 +262,10 @@ impl AppState {
             selected_id: first_id,
             search_query: String::new(),
             search_id: Id::new(SEARCH_INPUT_ID),
+            selected_tag: None,
+            selected_notebook: None,
+            cached_notebooks,
+            fts_hit_ids: None,
             show_calendar: false,
             cal_year: now.year(),
             cal_month: now.month(),
@@ -254,6 +276,7 @@ impl AppState {
             draft_title: String::new(),
             draft_date: now.date_input_value(),
             draft_time: now.time_input_value(),
+            draft_notebook: String::new(),
             editor_content: text_editor::Content::new(),
             markdown_items: Vec::new(),
             preview_items: Vec::new(),
@@ -368,6 +391,7 @@ impl AppState {
             self.draft_title = entry.title.clone();
             self.draft_date = entry.date.date_input_value();
             self.draft_time = entry.date.time_input_value();
+            self.draft_notebook = entry.notebook.clone();
             self.picker_year = entry.date.year();
             self.picker_month = entry.date.month();
             self.editor_content = text_editor::Content::with_text(&entry.content);
@@ -385,6 +409,8 @@ impl AppState {
     fn reload_after_sync(&mut self) {
         self.sync_peers = self.journal.list_peers().unwrap_or_default();
         if self.journal.reload().is_ok() {
+            self.refresh_notebook_cache();
+            self.refresh_fts_cache();
             if let Some(sel) = self.selected_id {
                 if self.journal.entries.iter().any(|e| e.id == sel) {
                     if !self.is_dirty {
@@ -457,19 +483,28 @@ impl AppState {
 
         let title = self.draft_title.clone();
         let content = self.editor_content.text();
+        let notebook = self.draft_notebook.clone();
 
-        match self
-            .journal
-            .update_entry(id, title, parsed_date, content.clone())
-        {
+        match self.journal.update_entry_with_notebook(
+            id,
+            title,
+            parsed_date,
+            content.clone(),
+            &notebook,
+        ) {
             Ok(()) => {
                 self.draft_date = parsed_date.date_input_value();
                 self.draft_time = parsed_date.time_input_value();
+                if let Some(entry) = self.journal.entries.iter().find(|e| e.id == id) {
+                    self.draft_notebook = entry.notebook.clone();
+                }
                 self.markdown_items = markdown::parse(&content).collect();
                 if self.is_preview {
                     self.preview_items = markdown::parse(&content).collect();
                 }
                 self.is_dirty = false;
+                self.refresh_notebook_cache();
+                self.refresh_fts_cache();
                 if show_feedback {
                     self.show_toast(I18n::MsgSaved.tr(self.config.language), false);
                 }
@@ -489,12 +524,16 @@ impl AppState {
         } else {
             now
         };
+        let initial_notebook = self.selected_notebook.clone().unwrap_or_default();
 
-        match self
-            .journal
-            .add_entry(String::new(), String::new(), Some(initial_date))
-        {
+        match self.journal.add_entry_in_notebook(
+            String::new(),
+            String::new(),
+            Some(initial_date),
+            &initial_notebook,
+        ) {
             Ok(id) => {
+                self.refresh_notebook_cache();
                 self.sync_draft_from_entry(id);
                 self.is_editing = true;
                 self.is_preview = false;
@@ -524,15 +563,72 @@ impl AppState {
         }
     }
 
+    fn refresh_notebook_cache(&mut self) {
+        self.cached_notebooks = self
+            .journal
+            .all_notebooks()
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        if let Some(ref sel) = self.selected_notebook {
+            if !sel.is_empty() && !self.cached_notebooks.iter().any(|n| n == sel) {
+                self.selected_notebook = None;
+            }
+        }
+    }
+
+    fn refresh_fts_cache(&mut self) {
+        if self.search_query.trim().is_empty()
+            && self.selected_tag.is_none()
+            && self.selected_notebook.is_none()
+        {
+            self.fts_hit_ids = None;
+            return;
+        }
+        match self.journal.search(
+            &self.search_query,
+            self.selected_tag.as_deref(),
+            self.selected_notebook.as_deref(),
+        ) {
+            Ok(hits) => {
+                self.fts_hit_ids = Some(hits.into_iter().map(|h| h.entry.id).collect());
+            }
+            Err(_) => {
+                self.fts_hit_ids = None;
+            }
+        }
+    }
+
     fn filtered_entries(&self) -> Vec<&Entry> {
+        let day_ok = |e: &Entry| match self.selected_day {
+            Some((y, m, d)) => e.date.same_calendar_day(y, m, d),
+            None => true,
+        };
+
+        if let Some(ref ids) = self.fts_hit_ids {
+            return ids
+                .iter()
+                .filter_map(|id| self.journal.entries.iter().find(|e| e.id == *id))
+                .filter(|e| day_ok(e))
+                .collect();
+        }
+
         let q = self.search_query.trim().to_lowercase();
         let lang = self.config.language;
         self.journal
             .entries
             .iter()
             .filter(|e| {
-                if let Some((y, m, d)) = self.selected_day {
-                    if !e.date.same_calendar_day(y, m, d) {
+                if !day_ok(e) {
+                    return false;
+                }
+                if let Some(ref nb) = self.selected_notebook {
+                    if &e.notebook != nb {
+                        return false;
+                    }
+                }
+                if let Some(ref tag) = self.selected_tag {
+                    if !e.tags.iter().any(|t| t == tag) {
                         return false;
                     }
                 }
@@ -622,10 +718,40 @@ impl AppState {
             }
             Message::SearchChanged(q) => {
                 self.search_query = q;
+                self.refresh_fts_cache();
                 Task::none()
             }
             Message::ClearSearch => {
                 self.search_query.clear();
+                self.refresh_fts_cache();
+                Task::none()
+            }
+            Message::SelectTagFilter(tag) => {
+                self.selected_tag = tag;
+                self.refresh_fts_cache();
+                Task::none()
+            }
+            Message::SelectTagFromEntry(tag) => {
+                if self.selected_tag.as_deref() == Some(tag.as_str()) {
+                    self.selected_tag = None;
+                } else {
+                    self.selected_tag = Some(tag);
+                }
+                self.refresh_fts_cache();
+                Task::none()
+            }
+            Message::SelectNotebookFilter(nb) => {
+                self.selected_notebook = nb;
+                self.refresh_fts_cache();
+                Task::none()
+            }
+            Message::SelectNotebookFromEntry(nb) => {
+                if self.selected_notebook.as_deref() == Some(nb.as_str()) {
+                    self.selected_notebook = None;
+                } else {
+                    self.selected_notebook = Some(nb);
+                }
+                self.refresh_fts_cache();
                 Task::none()
             }
             Message::ToggleCalendar => {
@@ -703,6 +829,17 @@ impl AppState {
                 }
                 Task::none()
             }
+            Message::TogglePinActive => {
+                if let Some(entry) = self.active_entry().cloned() {
+                    let next_pin = !entry.is_pinned;
+                    if let Err(e) = self.journal.set_entry_pinned(entry.id, next_pin) {
+                        self.show_toast(e, true);
+                    } else {
+                        self.refresh_fts_cache();
+                    }
+                }
+                Task::none()
+            }
             Message::DeleteEntryClicked => {
                 if let Some(entry) = self.active_entry() {
                     let title = if entry.title.trim().is_empty() {
@@ -724,6 +861,11 @@ impl AppState {
             }
             Message::TimeChanged(t) => {
                 self.draft_time = t;
+                self.is_dirty = true;
+                self.schedule_autosave()
+            }
+            Message::NotebookChanged(nb) => {
+                self.draft_notebook = nb;
                 self.is_dirty = true;
                 self.schedule_autosave()
             }
@@ -936,10 +1078,13 @@ impl AppState {
                     self.is_editing = false;
                     self.is_preview = false;
                     self.is_dirty = false;
+                    self.refresh_notebook_cache();
+                    self.refresh_fts_cache();
                     if let Some(nid) = next_id {
                         self.sync_draft_from_entry(nid);
                     } else {
                         self.draft_title.clear();
+                        self.draft_notebook.clear();
                         self.editor_content = text_editor::Content::new();
                         self.markdown_items.clear();
                     }
@@ -1048,13 +1193,29 @@ impl AppState {
                     Message::ImportFinished,
                 )
             }
+            Message::ImportFolderData => {
+                self.menu_open = false;
+                let lang = self.config.language;
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || DataManager::import_folder(lang))
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Task error: {e}")))
+                    },
+                    Message::ImportFinished,
+                )
+            }
             Message::ImportFinished(res) => {
                 match res {
                     Ok(Some(incoming)) => match self.journal.import_entries(incoming) {
                         Ok(stats) => {
-                            let msg = I18n::MsgImportSuccess
-                                .tr(self.config.language)
-                                .replace("{}", &stats.added.to_string());
+                            self.refresh_notebook_cache();
+                            self.refresh_fts_cache();
+                            let msg = format!(
+                                "{} (+{})",
+                                I18n::MsgImportSuccess.tr(self.config.language),
+                                stats.added
+                            );
                             self.show_toast(msg, false);
                             if self.selected_id.is_none() {
                                 if let Some(first) = self.journal.entries.first() {
@@ -1065,7 +1226,7 @@ impl AppState {
                         }
                         Err(e) => self.show_toast(e, true),
                     },
-                    Ok(None) => self.show_toast(I18n::MsgImportNone.tr(self.config.language), false),
+                    Ok(None) => {}
                     Err(e) => self.show_toast(e, true),
                 }
                 Task::none()
@@ -1078,6 +1239,21 @@ impl AppState {
                     async move {
                         tokio::task::spawn_blocking(move || {
                             DataManager::export_entries(&entries, lang)
+                        })
+                        .await
+                        .unwrap_or_else(|e| Err(format!("Task error: {e}")))
+                    },
+                    Message::ExportFinished,
+                )
+            }
+            Message::ExportFolderData => {
+                self.menu_open = false;
+                let entries = self.journal.entries.clone();
+                let lang = self.config.language;
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            DataManager::export_folder(&entries, lang)
                         })
                         .await
                         .unwrap_or_else(|e| Err(format!("Task error: {e}")))
@@ -1633,7 +1809,9 @@ impl AppState {
                 Message::Noop,
                 Message::SelectTheme,
                 Message::ImportData,
+                Message::ImportFolderData,
                 Message::ExportData,
+                Message::ExportFolderData,
                 Message::OpenSync,
                 Message::OpenSettings,
                 Message::OpenAbout,
@@ -1837,6 +2015,20 @@ impl AppState {
             );
         }
 
+        if let Some(ref tag) = self.selected_tag {
+            let pal_tag = pal.clone();
+            header_row = header_row.push(
+                button(
+                    text(format!("#{tag} ×"))
+                        .size(11)
+                        .font(FONT_LORA_SEMIBOLD),
+                )
+                .padding([3, 8])
+                .style(move |_t, s| pal_tag.active_pill_btn_style(s))
+                .on_press(Message::SelectTagFilter(None)),
+            );
+        }
+
         header_row = header_row.push(
             container(
                 text(format!("{}", filtered.len()))
@@ -1889,7 +2081,7 @@ impl AppState {
                 let snippet = preview_snippet(&entry.content, 52);
 
                 let mut card_body = if has_title {
-                    column![
+                    let mut date_line = row![
                         text(entry.date.date_input_value())
                             .size(11)
                             .font(FONT_LORA_REGULAR)
@@ -1898,6 +2090,23 @@ impl AppState {
                             } else {
                                 pal.txt_secondary
                             }),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center);
+                    if self.selected_notebook.is_none() && !entry.notebook.is_empty() {
+                        date_line = date_line.push(
+                            text(format!("· {}", truncate_chars(&entry.notebook, 16)))
+                                .size(11)
+                                .font(FONT_LORA_SEMIBOLD)
+                                .color(pal.accent_solid),
+                        );
+                    }
+                    date_line = date_line.push(Space::new().width(Length::Fill));
+                    if entry.is_pinned {
+                        date_line = date_line.push(icons::icon(icons::PIN, 11.0, pal.accent_solid));
+                    }
+                    column![
+                        date_line,
                         text(truncate_chars(&entry.title, 34))
                             .size(14)
                             .font(FONT_LORA_SEMIBOLD)
@@ -1906,7 +2115,7 @@ impl AppState {
                     .spacing(3)
                     .width(Length::Fill)
                 } else {
-                    column![
+                    let mut date_line = row![
                         text(entry.date.format_human(lang))
                             .size(14)
                             .font(FONT_LORA_SEMIBOLD)
@@ -1916,8 +2125,23 @@ impl AppState {
                                 pal.txt_primary
                             }),
                     ]
-                    .spacing(3)
-                    .width(Length::Fill)
+                    .spacing(6)
+                    .align_y(Alignment::Center);
+                    if self.selected_notebook.is_none() && !entry.notebook.is_empty() {
+                        date_line = date_line.push(
+                            text(format!("· {}", truncate_chars(&entry.notebook, 14)))
+                                .size(11)
+                                .font(FONT_LORA_SEMIBOLD)
+                                .color(pal.accent_solid),
+                        );
+                    }
+                    date_line = date_line.push(Space::new().width(Length::Fill));
+                    if entry.is_pinned {
+                        date_line = date_line.push(icons::icon(icons::PIN, 12.0, pal.accent_solid));
+                    }
+                    column![date_line]
+                        .spacing(3)
+                        .width(Length::Fill)
                 };
 
                 if !snippet.is_empty() {
@@ -1956,6 +2180,74 @@ impl AppState {
         let mut side_col = column![top_actions, search_bar]
             .spacing(10)
             .height(Length::Fill);
+
+        if !self.cached_notebooks.is_empty() || self.selected_notebook.is_some() {
+            let mut nb_row = row![].spacing(5).align_y(Alignment::Center);
+
+            let all_sel = self.selected_notebook.is_none();
+            let p_all = pal.clone();
+            nb_row = nb_row.push(
+                button(
+                    text(I18n::OptAllNotebooks.tr(lang))
+                        .size(11)
+                        .font(FONT_LORA_SEMIBOLD),
+                )
+                .padding([3, 9])
+                .style(move |_t, s| {
+                    if all_sel {
+                        p_all.active_pill_btn_style(s)
+                    } else {
+                        p_all.secondary_btn_style(s)
+                    }
+                })
+                .on_press(Message::SelectNotebookFilter(None)),
+            );
+
+            let def_sel = self.selected_notebook.as_deref() == Some("");
+            let p_def = pal.clone();
+            nb_row = nb_row.push(
+                button(
+                    text(I18n::OptDefaultNotebook.tr(lang))
+                        .size(11)
+                        .font(FONT_LORA_REGULAR),
+                )
+                .padding([3, 9])
+                .style(move |_t, s| {
+                    if def_sel {
+                        p_def.active_pill_btn_style(s)
+                    } else {
+                        p_def.secondary_btn_style(s)
+                    }
+                })
+                .on_press(Message::SelectNotebookFilter(Some(String::new()))),
+            );
+
+            for nb in &self.cached_notebooks {
+                let is_nb = self.selected_notebook.as_deref() == Some(nb.as_str());
+                let p_nb = pal.clone();
+                let nb_owned = nb.clone();
+                nb_row = nb_row.push(
+                    button(text(nb.as_str()).size(11).font(FONT_LORA_REGULAR))
+                        .padding([3, 9])
+                        .style(move |_t, s| {
+                            if is_nb {
+                                p_nb.active_pill_btn_style(s)
+                            } else {
+                                p_nb.secondary_btn_style(s)
+                            }
+                        })
+                        .on_press(Message::SelectNotebookFilter(Some(nb_owned))),
+                );
+            }
+
+            side_col = side_col.push(
+                scrollable(nb_row)
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::new().width(3).scroller_width(3),
+                    ))
+                    .width(Length::Fill),
+            );
+        }
 
         if show_cal {
             side_col = side_col.push(calendar_island(
@@ -2010,6 +2302,8 @@ impl AppState {
                 draft_title: &self.draft_title,
                 draft_date: &self.draft_date,
                 draft_time: &self.draft_time,
+                draft_notebook: &self.draft_notebook,
+                available_notebooks: &self.cached_notebooks,
                 editor_content: &self.editor_content,
                 markdown_items: &self.markdown_items,
                 preview_items: &self.preview_items,
@@ -2025,14 +2319,18 @@ impl AppState {
                 on_save: Message::SaveButtonClicked,
                 on_cancel_edit: Message::CancelEdit,
                 on_toggle_preview: Message::TogglePreview,
+                on_toggle_pin: Message::TogglePinActive,
                 on_delete_entry: Message::DeleteEntryClicked,
                 on_toggle_date_picker: Message::ToggleDatePicker,
                 on_toggle_dictation: Message::ToggleDictation,
                 on_title_change: Message::TitleChanged,
                 on_time_change: Message::TimeChanged,
+                on_notebook_change: Message::NotebookChanged,
                 on_editor_action: Message::EditorAction,
                 on_md_format: Message::ApplyMdFormat,
                 on_link_click: Message::LinkClicked,
+                on_select_tag: Message::SelectTagFromEntry,
+                on_select_notebook: Message::SelectNotebookFromEntry,
             },
         );
 

@@ -8,7 +8,7 @@ members = [
 default-members = ["desktop"]
 
 [workspace.package]
-version = "2.2.0"
+version = "3.0.0"
 edition = "2024"
 authors = ["Nindor"]
-description = "Personal cross-platform journal with Markdown, calendar navigation, offline dictation, and local sync"
+description = "Personal cross-platform journal with Markdown, full-text search, calendar navigation, offline dictation, and encrypted local sync"

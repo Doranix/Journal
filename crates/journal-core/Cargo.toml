@@ -10,7 +10,9 @@ chacha20poly1305 = "0.10"
 chrono = { version = "0.4.45", features = ["serde"] }
 dirs = "6.0.0"
 futures-util = "0.3"
+genpdf = "0.2"
 hex = "0.4"
+mdns-sd = "0.11"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
@@ -21,6 +23,7 @@ serde_json = "1.0.151"
 sha2 = "0.10"
 tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "net", "sync", "time"] }
 uuid = { version = "1", features = ["v7", "serde"] }
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread"] }

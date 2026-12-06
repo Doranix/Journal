@@ -20,7 +20,9 @@ use crate::storage::{SqliteStorage, SyncApplyStats, SyncPeer, SyncRecord};
 
 pub const DEFAULT_SYNC_PORT: u16 = 48721;
 pub const DEFAULT_PAIRING_TTL_SECS: u64 = 120;
+pub const MDNS_SERVICE_TYPE: &str = "_journal-sync._tcp.local.";
 const MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const IO_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,6 +375,70 @@ pub struct SyncServerHandle {
     pairing_slot: Arc<Mutex<Option<ActivePairingToken>>>,
     events: Arc<Mutex<Vec<SyncServerEvent>>>,
     shutdown_tx: watch::Sender<bool>,
+    mdns_daemon: Mutex<Option<mdns_sd::ServiceDaemon>>,
+}
+
+fn start_mdns_advertisement(
+    device_id: Uuid,
+    device_name: &str,
+    lan_ip: &str,
+    port: u16,
+) -> Option<mdns_sd::ServiceDaemon> {
+    if lan_ip == "127.0.0.1" {
+        return None;
+    }
+    let daemon = mdns_sd::ServiceDaemon::new().ok()?;
+    let instance_name = format!("journal-{}", &device_id.simple().to_string()[..12]);
+    let host_name = format!("{instance_name}.local.");
+    let id_str = device_id.to_string();
+    let props = [("id", id_str.as_str()), ("name", device_name)];
+    let service = mdns_sd::ServiceInfo::new(
+        MDNS_SERVICE_TYPE,
+        &instance_name,
+        &host_name,
+        lan_ip,
+        port,
+        &props[..],
+    )
+    .ok()?;
+    if daemon.register(service).is_ok() {
+        Some(daemon)
+    } else {
+        let _ = daemon.shutdown();
+        None
+    }
+}
+
+/// Best-effort mDNS lookup for a paired device whose LAN IP changed due to DHCP.
+pub fn discover_peer_endpoint_mdns(peer_id: Uuid, timeout: Duration) -> Option<String> {
+    let daemon = mdns_sd::ServiceDaemon::new().ok()?;
+    let receiver = daemon.browse(MDNS_SERVICE_TYPE).ok()?;
+    let target_id = peer_id.to_string();
+    let deadline = Instant::now() + timeout;
+    let mut found = None;
+
+    while Instant::now() < deadline {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        match receiver.recv_timeout(rem.min(Duration::from_millis(250))) {
+            Ok(mdns_sd::ServiceEvent::ServiceResolved(info)) => {
+                if info.get_property_val_str("id") == Some(target_id.as_str()) {
+                    if let Some(ip) = info
+                        .get_addresses_v4()
+                        .into_iter()
+                        .find(|a| !a.is_loopback() && !a.is_unspecified())
+                    {
+                        found = Some(format!("{ip}:{}", info.get_port()));
+                        break;
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(_) => {}
+        }
+    }
+
+    let _ = daemon.shutdown();
+    found
 }
 
 impl SyncServerHandle {
@@ -427,6 +493,13 @@ impl SyncServerHandle {
             }
         });
 
+        let mdns_daemon = start_mdns_advertisement(
+            device_id,
+            &device_name,
+            &lan_ip,
+            bind_addr.port(),
+        );
+
         Ok(Self {
             bind_addr,
             lan_ip,
@@ -435,6 +508,7 @@ impl SyncServerHandle {
             pairing_slot,
             events,
             shutdown_tx,
+            mdns_daemon: Mutex::new(mdns_daemon),
         })
     }
 
@@ -486,6 +560,11 @@ impl SyncServerHandle {
     pub fn stop(&self) {
         self.close_pairing_window();
         let _ = self.shutdown_tx.send(true);
+        if let Ok(mut guard) = self.mdns_daemon.lock() {
+            if let Some(daemon) = guard.take() {
+                let _ = daemon.shutdown();
+            }
+        }
     }
 }
 
@@ -740,7 +819,11 @@ async fn handle_connection(
                 }
             };
 
-            let applied_on_server = match storage.apply_sync_records(payload.records) {
+            let applied_on_server = match storage.apply_sync_records_for_peer(
+                payload.records,
+                &peer.device_name,
+                peer.last_synced_at,
+            ) {
                 Ok(s) => s,
                 Err(e) => {
                     let _ = write_frame(&mut stream, &WireFrame::Error { message: e }).await;
@@ -807,9 +890,15 @@ pub async fn pair_with_uri(
         return Err("Cannot pair a device with itself".to_string());
     }
 
-    let mut stream = tokio::time::timeout(IO_TIMEOUT, TcpStream::connect(&info.endpoint))
+    let mut stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&info.endpoint))
         .await
-        .map_err(|_| format!("Connection to {} timed out", info.endpoint))?
+        .map_err(|_| {
+            format!(
+                "Connection to {} timed out (check Wi-Fi and firewall port {})",
+                info.endpoint,
+                info.endpoint.split(':').nth(1).unwrap_or("48721")
+            )
+        })?
         .map_err(|e| format!("Could not connect to {}: {e}", info.endpoint))?;
 
     let client_secret: [u8; 32] = random_bytes();
@@ -882,10 +971,41 @@ pub async fn sync_with_peer(
     let shared_key = decode_key_32(&peer.shared_key_hex)?;
     let local_id = storage.device_id()?;
 
-    let mut stream = tokio::time::timeout(IO_TIMEOUT, TcpStream::connect(endpoint))
-        .await
-        .map_err(|_| format!("Connection to {endpoint} timed out"))?
-        .map_err(|e| format!("Could not reach {} at {endpoint}: {e}", peer.device_name))?;
+    let mut active_endpoint = endpoint.to_string();
+    let mut stream = match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&active_endpoint)).await {
+        Ok(Ok(s)) => s,
+        first_err => {
+            // Best-effort mDNS fallback if the host PC's LAN IP changed via DHCP
+            let pid = peer.peer_id;
+            let discovered = tokio::task::spawn_blocking(move || {
+                discover_peer_endpoint_mdns(pid, Duration::from_millis(2200))
+            })
+            .await
+            .ok()
+            .flatten();
+
+            if let Some(fresh_ep) = discovered.filter(|ep| ep != &active_endpoint) {
+                active_endpoint = fresh_ep;
+                tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&active_endpoint))
+                    .await
+                    .map_err(|_| format!("Connection to {active_endpoint} timed out"))?
+                    .map_err(|e| {
+                        format!("Could not reach {} at {active_endpoint}: {e}", peer.device_name)
+                    })?
+            } else {
+                return match first_err {
+                    Err(_) => Err(format!(
+                        "Connection to {active_endpoint} timed out (check Wi-Fi and firewall port 48721)"
+                    )),
+                    Ok(Err(e)) => Err(format!(
+                        "Could not reach {} at {active_endpoint}: {e}",
+                        peer.device_name
+                    )),
+                    Ok(Ok(_)) => unreachable!(),
+                };
+            }
+        }
+    };
 
     let client_nonce: [u8; 12] = random_bytes();
     write_frame(
@@ -941,9 +1061,13 @@ pub async fn sync_with_peer(
             let reply: SyncReplyPayload = serde_json::from_slice(&pt)
                 .map_err(|e| format!("Malformed sync reply: {e}"))?;
 
-            let local_applied = storage.apply_sync_records(reply.records)?;
+            let local_applied = storage.apply_sync_records_for_peer(
+                reply.records,
+                &peer.device_name,
+                peer.last_synced_at,
+            )?;
             let now = Date::now();
-            storage.touch_peer_sync(peer.peer_id, now, Some(endpoint))?;
+            storage.touch_peer_sync(peer.peer_id, now, Some(&active_endpoint))?;
 
             Ok(SyncSessionReport {
                 peer_name: peer.device_name.clone(),

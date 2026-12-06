@@ -13,6 +13,10 @@ use crate::i18n::Language;
 #[derive(Clone, Copy, Debug, Eq)]
 pub struct Date(pub DateTime<FixedOffset>);
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub id: Uuid,
@@ -21,6 +25,40 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<Date>,
     pub content: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_pinned: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Optional lightweight notebook name (`""` = default personal journal).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notebook: String,
+}
+
+/// Normalizes a notebook name: trims whitespace, collapses control chars/newlines,
+/// and caps length at 40 characters. Empty string represents the default notebook.
+pub fn normalize_notebook(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_space = false;
+    for ch in raw.trim().chars() {
+        let mapped = if ch.is_whitespace() || ch.is_control() {
+            ' '
+        } else {
+            ch
+        };
+        if mapped == ' ' {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(mapped);
+            prev_space = false;
+        }
+        if out.chars().count() >= 40 {
+            break;
+        }
+    }
+    out.trim().to_string()
 }
 
 impl Entry {
@@ -28,6 +66,96 @@ impl Entry {
     pub fn effective_updated_at(&self) -> Date {
         self.updated_at.unwrap_or(self.date)
     }
+}
+
+/// Normalizes a single tag: trims whitespace and leading `#`, lowercases,
+/// and keeps Unicode letters, digits, `-`, and `_`. Returns `None` if invalid.
+pub fn normalize_tag(raw: &str) -> Option<String> {
+    let cleaned = raw.trim().trim_start_matches('#').to_lowercase();
+    if cleaned.is_empty() || cleaned.chars().count() > 48 {
+        return None;
+    }
+    let mut has_alpha = false;
+    for ch in cleaned.chars() {
+        if ch.is_alphabetic() {
+            has_alpha = true;
+        } else if !(ch.is_numeric() || ch == '-' || ch == '_') {
+            return None;
+        }
+    }
+    if has_alpha { Some(cleaned) } else { None }
+}
+
+/// Extracts unique, sorted, normalized inline `#tags` from title and Markdown content.
+/// Ignores Markdown headings (`# Heading`), URL fragments (`example.com#frag`), and numeric-only `#123`.
+pub fn extract_inline_tags(title: &str, content: &str) -> Vec<String> {
+    let mut found = std::collections::BTreeSet::new();
+    for text in [title, content] {
+        let chars: Vec<char> = text.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i] == '#' {
+                let prev_ok = i == 0 || {
+                    let p = chars[i - 1];
+                    p.is_whitespace() || matches!(p, '(' | '[' | '{' | ',' | ';' | ':')
+                };
+                if prev_ok && i + 1 < chars.len() {
+                    let mut j = i + 1;
+                    while j < chars.len()
+                        && (chars[j].is_alphanumeric() || chars[j] == '-' || chars[j] == '_')
+                    {
+                        j += 1;
+                    }
+                    if j > i + 1 {
+                        let candidate: String = chars[i + 1..j].iter().collect();
+                        if let Some(norm) = normalize_tag(&candidate) {
+                            found.insert(norm);
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// Combines explicit tags with inline `#tags` extracted from text, returning unique sorted tags.
+pub fn merge_tags(explicit: &[String], title: &str, content: &str) -> Vec<String> {
+    let mut set = std::collections::BTreeSet::new();
+    for t in explicit {
+        if let Some(norm) = normalize_tag(t) {
+            set.insert(norm);
+        }
+    }
+    for t in extract_inline_tags(title, content) {
+        set.insert(t);
+    }
+    set.into_iter().collect()
+}
+
+/// Serializes normalized tags to a comma-separated SQLite column string.
+pub fn tags_to_storage(tags: &[String]) -> String {
+    let mut set = std::collections::BTreeSet::new();
+    for t in tags {
+        if let Some(norm) = normalize_tag(t) {
+            set.insert(norm);
+        }
+    }
+    set.into_iter().collect::<Vec<_>>().join(",")
+}
+
+/// Parses comma-separated SQLite tag strings into a sorted unique list.
+pub fn tags_from_storage(raw: &str) -> Vec<String> {
+    let mut set = std::collections::BTreeSet::new();
+    for part in raw.split(',') {
+        if let Some(norm) = normalize_tag(part) {
+            set.insert(norm);
+        }
+    }
+    set.into_iter().collect()
 }
 
 impl Date {
@@ -322,5 +450,21 @@ mod tests {
 
         let d_explicit = Date::from_inputs("2026-12-05", "19:28:15", Some(offset), 42).unwrap();
         assert_eq!(d_explicit.to_iso8601(), "2026-12-05T19:28:15+01:00");
+    }
+
+    #[test]
+    fn test_unicode_hashtag_extraction_and_normalization() {
+        let tags = extract_inline_tags(
+            "Прогулянка #Подорож",
+            "# Heading not a tag\nЧитав книгу #książki та #Daily-Note! URL https://a.b#frag #1234 #подорож",
+        );
+        assert_eq!(
+            tags,
+            vec![
+                "daily-note".to_string(),
+                "książki".to_string(),
+                "подорож".to_string()
+            ]
+        );
     }
 }

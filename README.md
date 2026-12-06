@@ -1,42 +1,46 @@
 # Journal
 
-**Journal** is a fast, privacy-first, cross-platform personal journal for **Linux**, **Windows**, and **Android**. Built around a shared **Rust** core (`journal-core`) with a native GPU desktop interface (**Iced 0.14**) and a native **Android** app (**Kotlin + Jetpack Compose + UniFFI**). Everything stays strictly local — powered by SQLite, clean editorial **Lora** typography, Markdown reading and editing, offline dictation, encrypted local-network (LAN) QR sync, and SHA-256 verified updates from GitHub Releases.
+**Journal** is a fast, lightweight, privacy-first personal journal for **Linux**, **Windows**, **macOS**, and **Android**. Built around a shared **Rust** core (`journal-core`) with a native GPU desktop interface (**Iced 0.14**) and a native **Android** app (**Kotlin + Jetpack Compose + UniFFI**). Everything stays strictly local — powered by SQLite v4 with FTS5 full-text search, clean editorial **Lora** typography, `#tags` & pinned entries, Markdown reading and editing, offline/system dictation, encrypted LAN QR sync with conflict copies & mDNS, migration importers, archival Lora PDF export, and SHA-256 verified updates from GitHub Releases.
 
 > UI Design System & Component Specification: [DESIGN_SPEC.md](DESIGN_SPEC.md)
 
 ---
 
-## Highlights (v2.2.0)
+## Highlights (v3.0.0)
 
-- **Shared Rust Core + Native Desktop & Android Apps** — one monorepo (`crates/journal-core`, `crates/journal-ffi`, `desktop/`, `android/`) powers both Desktop (Iced 0.14 GPU) and Android (Jetpack Compose via UniFFI) with identical SQLite v3 storage, UUIDv7/ISO-8601 models, and integrity-checked backups.
-- **Encrypted Local-Network Sync (QR Pairing + `ChaCha20-Poly1305`)** — both apps operate 100% standalone with zero open ports until you explicitly pair a device. Scan a single-use 120-second QR code from Desktop in the Android app to establish a 256-bit shared secret and enable 1-tap encrypted bidirectional sync over local Wi-Fi.
-- **Zombie-Free Deletions (SQLite v3 Tombstones + LWW)** — once paired, deletions become content-wiped tombstones (`deleted_at`), merged deterministically via Last-Write-Wins so deleted entries never resurrect across devices.
-- **SHA-256 Verified Auto-Updates (`latest.json`)** — checks the static GitHub Releases `latest.json` manifest (no 60 req/hr GitHub API rate limits), prompts before updating on stable releases, verifies cryptographic SHA-256 hashes, and applies updates smoothly on Linux (AppImage / local binary), Windows (NSIS/MSI), and Android (APK via `FileProvider`).
-- **Editorial Reading Typography (`Lora`)** — a single embedded OFL serif typeface (**Lora** — Regular, SemiBold, Bold, Italic, BoldItalic) across Desktop and Android, with a centered ~68ch (`640px` / `640dp`) reading column, `17px`/`17sp` base size, and `1.65` line height.
-- **4 Atmospheric Gradient Themes** — *Morning*, *Day*, *Evening*, and *Night*, shared across Desktop and Android.
-- **Standardized Data Model (`UUIDv7` + `ISO-8601`)** — time-ordered UUIDv7 IDs and canonical RFC 3339 timestamps (`"2026-12-05T19:28:00+01:00"`), with automatic `v1 → v2 → v3` SQLite migration.
-- **Offline & System Dictation** — offline **Whisper** (`whisper-rs`) dictation on Desktop; native Android system speech recognition (`RecognizerIntent`) on Android.
-- **Integrity-Verified Backup & Export (v2)** — JSON and Markdown exports with `exported_at` and `entries_count` validation on import.
+- **Cross-Platform Native Architecture (Linux, Windows, macOS, Android)** — one Rust monorepo (`crates/journal-core`, `crates/journal-ffi`, `desktop/`, `android/`) powers native GPU Desktop apps (Iced 0.14) and native Android (Jetpack Compose via UniFFI) with full feature parity.
+- **SQLite v4 Full-Text Search (FTS5), `#Tags`, Pins & Lightweight Notebooks** — instant BM25 search with diacritic-insensitive matching across English, Ukrainian, and Polish (`unicode61 remove_diacritics 2`), automatic Unicode inline `#tag` extraction, pinned entries, and optional lightweight notebooks (zero UI clutter until you create a second notebook, automatically synced over LAN).
+- **Anti-Data-Loss & Rolling Local Backups** — debounced draft auto-save + unsaved-changes protection on both Desktop and Android, plus automatic daily atomic SQLite snapshots (`backups/journal_YYYY-MM-DD.db`, retaining the last 7 snapshots via `VACUUM INTO`).
+- **Encrypted Local-Network Sync (QR + `ChaCha20-Poly1305` + mDNS + Conflict Copies)** — 100% standalone with zero open ports until you pair a device. Scan a single-use 120s QR code to establish a 256-bit shared key; mDNS automatically rediscovers paired devices if DHCP changes your LAN IP; concurrent offline edits on both devices automatically preserve a `[Conflict]` copy so zero words are ever lost.
+- **Low-Friction Mobile Capture** — Android Home-screen Widget (`+ New entry` / `Dictate`), Quick Settings Tile, monthly calendar filter with calm dot rhythm (zero punishing streak counters), and optional gentle evening reminder (off by default).
+- **Migration Importers & Archival Export** — 1-click auto-import from **Day One** (JSON/ZIP), **Diarium** (JSON), **Journey** (JSON/ZIP), and **Markdown folders** (Obsidian/Logseq), plus export to **integrity-verified JSON/MD**, **Markdown folders** (1 file = 1 entry with YAML frontmatter), and **book-style PDF** with embedded `Lora` Unicode typography.
+- **SHA-256 Verified Auto-Updates (`latest.json`)** — rate-limit-free update checks on stable releases across Linux, Windows, macOS, and Android.
+- **Editorial Reading Typography (`Lora`) & 4 Atmospheric Themes** — centered ~68ch (`640px`/`640dp`) reading column, `17px`/`17sp` base size, `1.65` line height, and *Morning*, *Day*, *Evening*, and *Night* themes.
 - **Multilingual UI** — instant switching between **English**, **Ukrainian**, and **Polish**.
 
 ---
 
 ## Installation & Usage Guide
 
-Pre-built binaries, native desktop installers, and Android APKs are published on the [GitHub Releases](https://github.com/Doranix/Journal/releases) page for every release tag, together with `SHA256SUMS.txt` and `latest.json`.
+Pre-built binaries, native desktop installers, macOS `.dmg`, and Android APKs are published on the [GitHub Releases](https://github.com/Doranix/Journal/releases) page for every release tag, together with `SHA256SUMS.txt` and `latest.json`.
+
+### macOS (Apple Silicon)
+
+- Download the `.dmg` installer from GitHub Releases, drag **Journal** to Applications, and launch.
 
 ### Android (8.0+ / ARM64 & ARMv7)
 
-- Download `Journal_2.2.0_android-universal.apk` from GitHub Releases and install it on your phone.
+- Download `Journal_3.0.0_android-universal.apk` from GitHub Releases and install it on your phone.
+- Add the **Journal Quick Widget** to your Home screen or **Journal Entry** to Quick Settings for 1-tap capture and voice dictation.
 - To pair with Desktop Journal on the same Wi-Fi network:
-  1. On Desktop, open **Menu → LAN Sync → Show QR code**.
+  1. On Desktop, open **Menu → LAN Sync → Show QR code** (if your Linux/Windows firewall is active, allow local TCP port `48721`).
   2. On Android, tap the **Sync** icon in the top bar → **Scan QR code from PC**.
-  3. Devices exchange encrypted keys and sync immediately; future syncs work in one tap.
+  3. Devices exchange encrypted keys and sync immediately; future syncs work in one tap (with automatic mDNS IP refresh if DHCP changes your PC's IP).
 
 ### Windows (10 / 11, x86_64)
 
-- **Recommended (`.exe` NSIS Installer):** Download `Journal_2.2.0_x64-setup.exe`, run it, choose your installer language (English / Ukrainian / Polish), and launch **Journal** from the Start Menu.
-- **MSI Package (`.msi`):** Download `Journal_2.2.0_x64_en-US.msi` and double-click to install.
+- **Recommended (`.exe` NSIS Installer):** Download `Journal_3.0.0_x64-setup.exe`, run it, choose your installer language (English / Ukrainian / Polish), and launch **Journal** from the Start Menu.
+- **MSI Package (`.msi`):** Download `Journal_3.0.0_x64_en-US.msi` and double-click to install.
 - **Portable (`.zip`):** Download `Journal-windows-x86_64-portable.zip`, extract `Journal.exe` anywhere, and run it directly.
 
 ---
@@ -46,13 +50,13 @@ Pre-built binaries, native desktop installers, and Android APKs are published on
 - **Option 1 — `.deb` Package (Recommended):**
   ```bash
   sudo apt update
-  sudo apt install ./Journal_2.2.0_amd64.deb
+  sudo apt install ./Journal_3.0.0_amd64.deb
   ```
   > Dependencies declare `libgtk-3-0t64 | libgtk-3-0` and `libasound2t64 | libasound2`, supporting Ubuntu 22.04/24.04+, Debian 12/13, Linux Mint 21/22, and Pop!_OS.
 - **Option 2 — Portable `.AppImage`:**
   ```bash
-  chmod +x Journal_2.2.0_x86_64.AppImage
-  ./Journal_2.2.0_x86_64.AppImage
+  chmod +x Journal_3.0.0_x86_64.AppImage
+  ./Journal_3.0.0_x86_64.AppImage
   ```
 
 ---
@@ -60,14 +64,14 @@ Pre-built binaries, native desktop installers, and Android APKs are published on
 ### Arch Linux / CachyOS / Manjaro / EndeavourOS
 
 - **Option 1 — Pacman / `PKGBUILD` (Recommended):**
-  Download `PKGBUILD` and `Journal_2.2.0_x86_64.tar.gz` into the same directory, then build and install cleanly via `pacman`:
+  Download `PKGBUILD` and `Journal_3.0.0_x86_64.tar.gz` into the same directory, then build and install cleanly via `pacman`:
   ```bash
   makepkg -si
   ```
 - **Option 2 — Portable `.AppImage`:**
   ```bash
-  chmod +x Journal_2.2.0_x86_64.AppImage
-  ./Journal_2.2.0_x86_64.AppImage
+  chmod +x Journal_3.0.0_x86_64.AppImage
+  ./Journal_3.0.0_x86_64.AppImage
   ```
   *(Make sure runtime packages are present: `sudo pacman -S gtk3 alsa-lib libxkbcommon vulkan-icd-loader`.)*
 
@@ -77,12 +81,12 @@ Pre-built binaries, native desktop installers, and Android APKs are published on
 
 - **Option 1 — `.rpm` Package (Recommended):**
   ```bash
-  sudo dnf install ./Journal-2.2.0-1.x86_64.rpm
+  sudo dnf install ./Journal-3.0.0-1.x86_64.rpm
   ```
 - **Option 2 — Portable `.AppImage`:**
   ```bash
-  chmod +x Journal_2.2.0_x86_64.AppImage
-  ./Journal_2.2.0_x86_64.AppImage
+  chmod +x Journal_3.0.0_x86_64.AppImage
+  ./Journal_3.0.0_x86_64.AppImage
   ```
 
 ---
@@ -91,12 +95,12 @@ Pre-built binaries, native desktop installers, and Android APKs are published on
 
 - **Option 1 — `.rpm` Package:**
   ```bash
-  sudo zypper install --allow-unsigned-rpm ./Journal-2.2.0-1.x86_64.rpm
+  sudo zypper install --allow-unsigned-rpm ./Journal-3.0.0-1.x86_64.rpm
   ```
 - **Option 2 — Portable `.AppImage`:**
   ```bash
-  chmod +x Journal_2.2.0_x86_64.AppImage
-  ./Journal_2.2.0_x86_64.AppImage
+  chmod +x Journal_3.0.0_x86_64.AppImage
+  ./Journal_3.0.0_x86_64.AppImage
   ```
 
 ---
@@ -105,13 +109,15 @@ Pre-built binaries, native desktop installers, and Android APKs are published on
 
 - **NixOS:** Run the AppImage directly using `appimage-run`:
   ```bash
-  nix-shell -p appimage-run --run "appimage-run ./Journal_2.2.0_x86_64.AppImage"
+  nix-shell -p appimage-run --run "appimage-run ./Journal_3.0.0_x86_64.AppImage"
   ```
-- **Void Linux / Alpine / Gentoo / Generic Linux:** Either run `Journal_2.2.0_x86_64.AppImage` or download the standalone `Journal-linux-x86_64` binary (supports atomic in-place self-updates when installed in a user-writable location such as `~/.local/bin/Journal`).
+- **Void Linux / Alpine / Gentoo / Generic Linux:** Either run `Journal_3.0.0_x86_64.AppImage` or download the standalone `Journal-linux-x86_64` binary (supports atomic in-place self-updates when installed in a user-writable location such as `~/.local/bin/Journal`).
 
 ---
 
-## Using Offline Dictation (Whisper)
+## Using Offline Dictation (Desktop Whisper / Android System)
+
+Desktop builds include optional offline Whisper speech recognition (Android stays lightweight by using Android's native system speech dictation instead of bundling heavy Whisper weights):
 
 1. Open the top-left **Menu → Settings**.
 2. Under **Speech Recognition Model (Whisper)**, choose a model:
@@ -263,7 +269,7 @@ cargo generate-rpm -p desktop
 
 ```text
 Journal/
-├── Cargo.toml                           # Cargo workspace root (v2.2.0)
+├── Cargo.toml                           # Cargo workspace root (v3.0.0)
 ├── crates/
 │   ├── journal-core/                    # Shared cross-platform Rust core
 │   │   └── src/

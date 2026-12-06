@@ -111,7 +111,9 @@ pub fn app_menu_overlay<'a, Message: Clone + 'a>(
     on_noop: Message,
     on_select_mode: fn(SystemMode) -> Message,
     on_import: Message,
+    on_import_folder: Message,
     on_export: Message,
+    on_export_folder: Message,
     on_open_sync: Message,
     on_open_settings: Message,
     on_open_about: Message,
@@ -235,7 +237,9 @@ pub fn app_menu_overlay<'a, Message: Clone + 'a>(
                 move |_| p.rule_style()
             }),
             menu_item(icons::IMPORT, I18n::BtnImport.tr(lang), on_import),
+            menu_item(icons::IMPORT, I18n::BtnImportFolder.tr(lang), on_import_folder),
             menu_item(icons::EXPORT, I18n::BtnExport.tr(lang), on_export),
+            menu_item(icons::EXPORT, I18n::BtnExportFolder.tr(lang), on_export_folder),
             menu_item(icons::SYNC, I18n::BtnSync.tr(lang), on_open_sync),
             menu_item(icons::SETTINGS, I18n::BtnSettings.tr(lang), on_open_settings),
             menu_item(icons::INFO, I18n::BtnAbout.tr(lang), on_open_about),
@@ -1228,6 +1232,11 @@ pub fn sync_modal<'a, Message: Clone + 'a>(
                     .padding([7, 10])
                     .width(Length::Fill)
                     .style(move |_t, s| pal_uri.input_style(s)),
+                text(I18n::LblFirewallHint.tr(lang))
+                    .size(11)
+                    .font(FONT_LORA_REGULAR)
+                    .line_height(text::LineHeight::Relative(1.45))
+                    .color(pal.txt_secondary),
             ]
             .spacing(10),
         );

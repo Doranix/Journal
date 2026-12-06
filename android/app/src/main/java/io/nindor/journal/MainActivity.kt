@@ -1,9 +1,12 @@
 package io.nindor.journal
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -46,9 +49,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        viewModel.handleQuickAction(intent?.getStringExtra(EXTRA_QUICK_ACTION))
         setContent {
             JournalAppRoot(viewModel = viewModel)
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel.handleQuickAction(intent.getStringExtra(EXTRA_QUICK_ACTION))
     }
 }
 
@@ -80,7 +90,28 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
         }
     }
 
-    // 3. SAF Export (JSON / Markdown) & Import
+    val launchDictation: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, state.language.speechTag)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, Strings.dictate(state.language))
+        }
+        runCatching { speechLauncher.launch(intent) }.onFailure {
+            viewModel.postStatus("Speech recognition is not available on this device")
+        }
+    }
+
+    // 3. Optional Notification Permission (Android 13+ when enabling gentle reminder)
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.setReminderEnabled(granted)
+    }
+
+    // 4. SAF Export (JSON / Markdown / Lora PDF) & Auto-Migration Import
     val exportJsonLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -125,21 +156,52 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
         }
     }
 
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                viewModel.buildPdfExportBytes(context)
+                    .onSuccess { bytes ->
+                        runCatching {
+                            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        }.onSuccess {
+                            viewModel.postStatus("PDF exported (Lora)")
+                        }.onFailure {
+                            viewModel.postStatus(it.message ?: "PDF write failed")
+                        }
+                    }
+                    .onFailure { viewModel.postStatus(it.message ?: "PDF generation failed") }
+            }
+        }
+    }
+
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             runCatching {
-                val text = context.contentResolver.openInputStream(uri)
-                    ?.bufferedReader(Charsets.UTF_8)
-                    ?.use { it.readText() }
-                    .orEmpty()
-                val trimmed = text.trimStart()
-                val isJson = trimmed.startsWith("{")
-                viewModel.importBackupContent(text, isJson)
+                var displayName = "backup.json"
+                context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && cursor.moveToFirst()) {
+                        displayName = cursor.getString(nameIdx) ?: displayName
+                    }
+                }
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: ByteArray(0)
+                viewModel.importAutoBackup(displayName, bytes)
             }.onFailure {
                 viewModel.postStatus(it.message ?: "Failed to read backup file")
             }
+        }
+    }
+
+    // Trigger immediate dictation if launched from widget "Dictate"
+    LaunchedEffect(state.pendingAutoDictate) {
+        if (state.pendingAutoDictate) {
+            viewModel.consumeAutoDictate()
+            launchDictation()
         }
     }
 
@@ -183,7 +245,11 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
 
     BackHandler(enabled = state.selectedEntryId != null) {
         if (state.isEditing) {
-            viewModel.cancelEdit()
+            if (state.isDirty) {
+                viewModel.saveDraft(exitEdit = true)
+            } else {
+                viewModel.cancelEdit()
+            }
         } else {
             viewModel.closeEntry()
         }
@@ -196,8 +262,14 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
                     EntriesListScreen(
                         state = state,
                         onSearchChange = viewModel::setSearchQuery,
+                        onToggleTag = viewModel::toggleTagFilter,
+                        onSelectNotebook = viewModel::selectNotebookFilter,
+                        onToggleCalendar = viewModel::toggleCalendar,
+                        onPrevMonth = viewModel::prevCalendarMonth,
+                        onNextMonth = viewModel::nextCalendarMonth,
+                        onSelectDay = viewModel::selectCalendarDay,
                         onSelectEntry = viewModel::openEntry,
-                        onNewEntry = viewModel::startNewEntry,
+                        onNewEntry = { viewModel.startNewEntry(false) },
                         onOpenSync = { viewModel.setSyncSheetOpen(true) },
                         onOpenSettings = { viewModel.setSettingsSheetOpen(true) },
                         onInstallUpdate = viewModel::startUpdateInstall,
@@ -208,27 +280,20 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
                         state = state,
                         onBack = viewModel::closeEntry,
                         onStartEdit = viewModel::startEditActive,
-                        onSave = viewModel::saveDraft,
+                        onTogglePreview = viewModel::togglePreview,
+                        onTogglePin = viewModel::togglePinActive,
+                        onSave = { viewModel.saveDraft(exitEdit = true) },
                         onCancelEdit = viewModel::cancelEdit,
                         onDelete = viewModel::deleteEntry,
                         onTitleChange = viewModel::updateDraftTitle,
                         onContentChange = viewModel::updateDraftContent,
-                        onStartDictation = {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(
-                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
-                                )
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, state.language.speechTag)
-                                putExtra(
-                                    RecognizerIntent.EXTRA_PROMPT,
-                                    Strings.dictate(state.language),
-                                )
-                            }
-                            runCatching { speechLauncher.launch(intent) }.onFailure {
-                                viewModel.postStatus("Speech recognition is not available on this device")
-                            }
-                        },
+                        onDateYmdChange = viewModel::updateDraftDateYmd,
+                        onTimeHmsChange = viewModel::updateDraftTimeHms,
+                        onNotebookChange = viewModel::updateDraftNotebook,
+                        onInsertMarkdown = viewModel::insertMarkdownSnippet,
+                        onSelectTag = viewModel::toggleTagFilter,
+                        onSelectNotebook = { viewModel.selectNotebookFilter(it) },
+                        onStartDictation = launchDictation,
                     )
                 }
 
@@ -266,10 +331,26 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
                     onDismiss = { viewModel.setSettingsSheetOpen(false) },
                     onSelectTheme = viewModel::setTheme,
                     onSelectLanguage = viewModel::setLanguage,
+                    onToggleReminder = { enable ->
+                        if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            viewModel.setReminderEnabled(enable)
+                        }
+                    },
                     onExportJson = { exportJsonLauncher.launch("journal_backup.json") },
                     onExportMarkdown = { exportMdLauncher.launch("journal_backup.md") },
+                    onExportPdf = { exportPdfLauncher.launch("journal_book.pdf") },
                     onImportBackup = {
-                        importLauncher.launch(arrayOf("application/json", "text/markdown", "text/plain", "*/*"))
+                        importLauncher.launch(
+                            arrayOf(
+                                "application/json",
+                                "application/zip",
+                                "text/markdown",
+                                "text/plain",
+                                "*/*",
+                            )
+                        )
                     },
                     onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
                 )

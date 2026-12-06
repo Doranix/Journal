@@ -27,14 +27,14 @@ object Strings {
     }
 
     fun searchPlaceholder(l: AppLanguage) = when (l) {
-        AppLanguage.UK -> "Пошук записів..."
-        AppLanguage.EN -> "Search entries..."
-        AppLanguage.PL -> "Szukaj wpisów..."
+        AppLanguage.UK -> "Пошук (FTS5) за текстом, тегом, датою..."
+        AppLanguage.EN -> "Full-text search, #tag, or date..."
+        AppLanguage.PL -> "Szukaj (FTS5) tekstu, #tagu, daty..."
     }
 
     fun noEntries(l: AppLanguage) = when (l) {
-        AppLanguage.UK -> "Записів ще немає. Натисніть «+», щоб почати."
-        AppLanguage.EN -> "No entries yet. Tap \"+\" to start writing."
+        AppLanguage.UK -> "Записів не знайдено. Натисніть «+», щоб почати."
+        AppLanguage.EN -> "No entries found. Tap \"+\" to start writing."
         AppLanguage.PL -> "Brak wpisów. Dotknij \"+\", aby zacząć pisać."
     }
 
@@ -45,9 +45,9 @@ object Strings {
     }
 
     fun contentPlaceholder(l: AppLanguage) = when (l) {
-        AppLanguage.UK -> "Запишіть свої думки... (Markdown)"
-        AppLanguage.EN -> "Write your thoughts... (Markdown)"
-        AppLanguage.PL -> "Zapisz swoje myśli... (Markdown)"
+        AppLanguage.UK -> "Запишіть свої думки... (Markdown та #теги)"
+        AppLanguage.EN -> "Write your thoughts... (Markdown & #tags)"
+        AppLanguage.PL -> "Zapisz swoje myśli... (Markdown i #tagi)"
     }
 
     fun save(l: AppLanguage) = when (l) {
@@ -62,10 +62,22 @@ object Strings {
         AppLanguage.PL -> "Anuluj"
     }
 
+    fun discard(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Не зберігати"
+        AppLanguage.EN -> "Discard"
+        AppLanguage.PL -> "Odrzuć"
+    }
+
     fun edit(l: AppLanguage) = when (l) {
         AppLanguage.UK -> "Редагувати"
         AppLanguage.EN -> "Edit"
         AppLanguage.PL -> "Edytuj"
+    }
+
+    fun preview(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Перегляд"
+        AppLanguage.EN -> "Preview"
+        AppLanguage.PL -> "Podgląd"
     }
 
     fun delete(l: AppLanguage) = when (l) {
@@ -74,10 +86,34 @@ object Strings {
         AppLanguage.PL -> "Usuń"
     }
 
+    fun pin(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Закріпити"
+        AppLanguage.EN -> "Pin"
+        AppLanguage.PL -> "Przypnij"
+    }
+
     fun dictate(l: AppLanguage) = when (l) {
         AppLanguage.UK -> "Диктувати"
         AppLanguage.EN -> "Dictate"
         AppLanguage.PL -> "Dyktuj"
+    }
+
+    fun autoSaved(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Збережено"
+        AppLanguage.EN -> "Saved"
+        AppLanguage.PL -> "Zapisano"
+    }
+
+    fun unsavedTitle(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Незбережені зміни"
+        AppLanguage.EN -> "Unsaved changes"
+        AppLanguage.PL -> "Niezapisane zmiany"
+    }
+
+    fun unsavedBody(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Зберегти зміни перед виходом?"
+        AppLanguage.EN -> "Save changes before leaving?"
+        AppLanguage.PL -> "Zapisać zmiany przed wyjściem?"
     }
 
     fun deleteConfirmTitle(l: AppLanguage) = when (l) {
@@ -90,6 +126,12 @@ object Strings {
         AppLanguage.UK -> "Цю дію неможливо скасувати."
         AppLanguage.EN -> "This action cannot be undone."
         AppLanguage.PL -> "Tej operacji nie można cofnąć."
+    }
+
+    fun allEntries(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Усі дні"
+        AppLanguage.EN -> "All days"
+        AppLanguage.PL -> "Wszystkie"
     }
 
     fun syncTitle(l: AppLanguage) = when (l) {
@@ -181,28 +223,46 @@ object Strings {
         AppLanguage.PL -> "Język"
     }
 
+    fun reminderLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "М'яке вечірнє нагадування (21:00)"
+        AppLanguage.EN -> "Gentle evening reminder (21:00)"
+        AppLanguage.PL -> "Delikatne przypomnienie (21:00)"
+    }
+
+    fun reminderNotificationBody(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Кілька хвилин тиші — запишіть думки за сьогодні."
+        AppLanguage.EN -> "A quiet moment — capture a few thoughts from today."
+        AppLanguage.PL -> "Chwila spokoju — zapisz kilka myśli z dzisiejszego dnia."
+    }
+
     fun backupLabel(l: AppLanguage) = when (l) {
-        AppLanguage.UK -> "Резервні копії (v2)"
-        AppLanguage.EN -> "Backups (v2)"
-        AppLanguage.PL -> "Kopie zapasowe (v2)"
+        AppLanguage.UK -> "Експорт та міграція (v3)"
+        AppLanguage.EN -> "Export & Migration (v3)"
+        AppLanguage.PL -> "Eksport i migracja (v3)"
     }
 
     fun exportJson(l: AppLanguage) = when (l) {
-        AppLanguage.UK -> "Експорт JSON"
-        AppLanguage.EN -> "Export JSON"
-        AppLanguage.PL -> "Eksport JSON"
+        AppLanguage.UK -> "JSON"
+        AppLanguage.EN -> "JSON"
+        AppLanguage.PL -> "JSON"
     }
 
     fun exportMd(l: AppLanguage) = when (l) {
-        AppLanguage.UK -> "Експорт Markdown"
-        AppLanguage.EN -> "Export Markdown"
-        AppLanguage.PL -> "Eksport Markdown"
+        AppLanguage.UK -> "Markdown"
+        AppLanguage.EN -> "Markdown"
+        AppLanguage.PL -> "Markdown"
+    }
+
+    fun exportPdf(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "PDF (Lora)"
+        AppLanguage.EN -> "PDF (Lora)"
+        AppLanguage.PL -> "PDF (Lora)"
     }
 
     fun importBackup(l: AppLanguage) = when (l) {
-        AppLanguage.UK -> "Імпорт JSON / MD"
-        AppLanguage.EN -> "Import JSON / MD"
-        AppLanguage.PL -> "Import JSON / MD"
+        AppLanguage.UK -> "Імпорт (Journal / Day One / Diarium / Journey)"
+        AppLanguage.EN -> "Import (Journal / Day One / Diarium / Journey)"
+        AppLanguage.PL -> "Import (Journal / Day One / Diarium / Journey)"
     }
 
     fun checkUpdates(l: AppLanguage) = when (l) {
@@ -233,5 +293,35 @@ object Strings {
         AppLanguage.UK -> "У вас найновіша версія v$version"
         AppLanguage.EN -> "You are on the latest version v$version"
         AppLanguage.PL -> "Masz najnowszą wersję v$version"
+    }
+
+    fun weekdaysShort(l: AppLanguage): List<String> = when (l) {
+        AppLanguage.UK -> listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд")
+        AppLanguage.PL -> listOf("Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd")
+        AppLanguage.EN -> listOf("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
+    }
+
+    fun notebookLabel(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Щоденник"
+        AppLanguage.EN -> "Notebook"
+        AppLanguage.PL -> "Notatnik"
+    }
+
+    fun allNotebooks(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Усі"
+        AppLanguage.EN -> "All"
+        AppLanguage.PL -> "Wszystkie"
+    }
+
+    fun defaultNotebook(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Особистий"
+        AppLanguage.EN -> "Personal"
+        AppLanguage.PL -> "Osobisty"
+    }
+
+    fun notebookPlaceholder(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Щоденник: Особистий (або напр. Робота, Сни)..."
+        AppLanguage.EN -> "Notebook: Personal (or e.g. Work, Dreams)..."
+        AppLanguage.PL -> "Notatnik: Osobisty (lub np. Praca, Sny)..."
     }
 }

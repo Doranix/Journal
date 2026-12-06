@@ -54,6 +54,8 @@ pub enum UpdateTarget {
     LinuxRpm,
     LinuxArch,
     WindowsNsis,
+    MacOsArm64,
+    MacOsX86_64,
     AndroidArm64,
     Generic,
 }
@@ -164,6 +166,16 @@ fn select_asset_for_target(
                 return (Some(a), InstallKind::DownloadPackage);
             }
         }
+        UpdateTarget::MacOsArm64 => {
+            if let Some(a) = lookup("macos-arm64-dmg").or_else(|| lookup("macos-universal-dmg")) {
+                return (Some(a), InstallKind::DownloadPackage);
+            }
+        }
+        UpdateTarget::MacOsX86_64 => {
+            if let Some(a) = lookup("macos-x86_64-dmg").or_else(|| lookup("macos-universal-dmg")) {
+                return (Some(a), InstallKind::DownloadPackage);
+            }
+        }
         UpdateTarget::AndroidArm64 => {
             if let Some(a) = lookup("android-arm64-apk")
                 .or_else(|| lookup("android-universal-apk"))
@@ -212,7 +224,17 @@ pub fn detect_desktop_target() -> UpdateTarget {
         }
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        UpdateTarget::MacOsArm64
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        UpdateTarget::MacOsX86_64
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
         UpdateTarget::Generic
     }

@@ -1,6 +1,6 @@
 # Journal — Специфікація дизайну та компонентів (`DESIGN_SPEC.md`)
 
-Документ фіксує візуальну мову, композиційні правила, кольорові токени та UI-компоненти **Journal v2.2.0** (Desktop на **Iced 0.14** та Android на **Jetpack Compose**).
+Документ фіксує візуальну мову, композиційні правила, кольорові токени та UI-компоненти **Journal v3.0.0** (Desktop для Linux / Windows / macOS на **Iced 0.14** та Android на **Jetpack Compose**).
 
 Реалізація дизайн-системи знаходиться у [`desktop/src/ui/design/`](desktop/src/ui/design/mod.rs) та [`android/.../theme/JournalTheme.kt`](android/app/src/main/java/io/nindor/journal/theme/JournalTheme.kt).
 

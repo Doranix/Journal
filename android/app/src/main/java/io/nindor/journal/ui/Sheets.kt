@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
@@ -33,6 +34,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -100,6 +102,28 @@ fun SyncSheet(
                         modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp,
                         color = pal.accentSolid,
+                    )
+                }
+            }
+
+            // Visible status/error banner directly inside SyncSheet (never hidden behind sheet!)
+            val bannerMsg = state.syncBannerMessage
+            if (!bannerMsg.isNullOrBlank()) {
+                val bannerColor = if (state.syncBannerIsError) pal.statusError else pal.statusSuccess
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(bannerColor.copy(alpha = 0.14f))
+                        .border(1.dp, bannerColor, RoundedCornerShape(10.dp))
+                        .padding(12.dp),
+                ) {
+                    Text(
+                        text = bannerMsg,
+                        fontFamily = LoraFontFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = pal.txtPrimary,
                     )
                 }
             }
@@ -256,8 +280,10 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
     onSelectTheme: (JournalThemeMode) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
+    onToggleReminder: (Boolean) -> Unit,
     onExportJson: () -> Unit,
     onExportMarkdown: () -> Unit,
+    onExportPdf: () -> Unit,
     onImportBackup: () -> Unit,
     onCheckUpdates: () -> Unit,
 ) {
@@ -365,9 +391,29 @@ fun SettingsSheet(
                 }
             }
 
+            // Optional Gentle Local Reminder (off by default)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Rounded.Notifications, contentDescription = null, tint = pal.accentSolid, modifier = Modifier.size(18.dp))
+                Text(
+                    text = Strings.reminderLabel(lang),
+                    fontFamily = LoraFontFamily,
+                    fontSize = 13.sp,
+                    color = pal.txtPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = state.reminderEnabled,
+                    onCheckedChange = onToggleReminder,
+                )
+            }
+
             HorizontalDivider(color = pal.borderSubtle)
 
-            // v2 Integrity Backups
+            // v3 Backups, PDF & Migration
             Text(
                 text = Strings.backupLabel(lang),
                 fontFamily = LoraFontFamily,
@@ -380,6 +426,7 @@ fun SettingsSheet(
                     onClick = onExportJson,
                     modifier = Modifier.weight(1f),
                     border = BorderStroke(1.dp, pal.borderMain),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 ) {
                     Text(Strings.exportJson(lang), fontFamily = LoraFontFamily, fontSize = 12.sp, color = pal.txtPrimary)
                 }
@@ -387,8 +434,17 @@ fun SettingsSheet(
                     onClick = onExportMarkdown,
                     modifier = Modifier.weight(1f),
                     border = BorderStroke(1.dp, pal.borderMain),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 ) {
                     Text(Strings.exportMd(lang), fontFamily = LoraFontFamily, fontSize = 12.sp, color = pal.txtPrimary)
+                }
+                OutlinedButton(
+                    onClick = onExportPdf,
+                    modifier = Modifier.weight(1f),
+                    border = BorderStroke(1.dp, pal.borderMain),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    Text(Strings.exportPdf(lang), fontFamily = LoraFontFamily, fontSize = 12.sp, color = pal.txtPrimary)
                 }
             }
             OutlinedButton(
@@ -396,7 +452,7 @@ fun SettingsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 border = BorderStroke(1.dp, pal.accentSolid),
             ) {
-                Text(Strings.importBackup(lang), fontFamily = LoraFontFamily, fontSize = 13.sp, color = pal.accentSolid)
+                Text(Strings.importBackup(lang), fontFamily = LoraFontFamily, fontSize = 12.sp, color = pal.accentSolid)
             }
 
             HorizontalDivider(color = pal.borderSubtle)

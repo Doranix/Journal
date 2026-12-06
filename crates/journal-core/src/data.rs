@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use crate::entry::{Date, Entry};
+use crate::entry::{Date, Entry, merge_tags, normalize_notebook, tags_from_storage, tags_to_storage};
 
 pub const EXPORT_FORMAT_VERSION: u32 = 2;
 
@@ -65,6 +65,18 @@ pub fn export_to_markdown(entries: &[Entry]) -> String {
         md.push_str(&format!("<!-- id: {} -->\n", entry.id));
         if let Some(updated) = entry.updated_at {
             md.push_str(&format!("<!-- updated_at: {} -->\n", updated.to_iso8601()));
+        }
+        if entry.is_pinned {
+            md.push_str("<!-- pinned: true -->\n");
+        }
+        if !entry.notebook.trim().is_empty() {
+            md.push_str(&format!(
+                "<!-- notebook: {} -->\n",
+                normalize_notebook(&entry.notebook)
+            ));
+        }
+        if !entry.tags.is_empty() {
+            md.push_str(&format!("<!-- tags: {} -->\n", tags_to_storage(&entry.tags)));
         }
         md.push('\n');
         if !entry.title.trim().is_empty() {
@@ -176,6 +188,9 @@ fn parse_md_entry_header(line: &str) -> Option<Date> {
 fn finalize_md_entry(date: Date, lines: &[&str]) -> Option<Entry> {
     let mut id: Option<Uuid> = None;
     let mut updated_at: Option<Date> = None;
+    let mut is_pinned = false;
+    let mut notebook = String::new();
+    let mut explicit_tags: Vec<String> = Vec::new();
     let mut body_lines: Vec<&str> = Vec::new();
 
     for &line in lines {
@@ -194,6 +209,27 @@ fn finalize_md_entry(date: Date, lines: &[&str]) -> Option<Entry> {
                 updated_at = Some(dt);
                 continue;
             }
+        }
+        if let Some(rest) = t
+            .strip_prefix("<!-- pinned:")
+            .and_then(|s| s.strip_suffix("-->"))
+        {
+            is_pinned = rest.trim().eq_ignore_ascii_case("true");
+            continue;
+        }
+        if let Some(rest) = t
+            .strip_prefix("<!-- notebook:")
+            .and_then(|s| s.strip_suffix("-->"))
+        {
+            notebook = normalize_notebook(rest);
+            continue;
+        }
+        if let Some(rest) = t
+            .strip_prefix("<!-- tags:")
+            .and_then(|s| s.strip_suffix("-->"))
+        {
+            explicit_tags = tags_from_storage(rest.trim());
+            continue;
         }
         body_lines.push(line);
     }
@@ -220,12 +256,17 @@ fn finalize_md_entry(date: Date, lines: &[&str]) -> Option<Entry> {
         String::new()
     };
 
+    let tags = merge_tags(&explicit_tags, &title, &content);
+
     Some(Entry {
         id: id.unwrap_or_else(Uuid::now_v7),
         title,
         date,
         updated_at,
         content,
+        is_pinned,
+        tags,
+        notebook,
     })
 }
 
@@ -247,6 +288,9 @@ mod tests {
                 date: Date::parse_iso8601("2026-12-05T08:15:30+01:00").unwrap(),
                 updated_at: Some(Date::parse_iso8601("2026-12-05T08:20:00+01:00").unwrap()),
                 content: "Some **Markdown** text.".to_string(),
+                is_pinned: true,
+                tags: vec!["morning".to_string()],
+                notebook: "Work".to_string(),
             },
             Entry {
                 id: Uuid::now_v7(),
@@ -254,6 +298,9 @@ mod tests {
                 date: Date::parse_iso8601("2026-12-05T19:28:00+01:00").unwrap(),
                 updated_at: None,
                 content: "Second entry without a title.".to_string(),
+                is_pinned: false,
+                tags: Vec::new(),
+                notebook: String::new(),
             },
         ];
 
@@ -279,6 +326,9 @@ mod tests {
                 date: Date::parse_iso8601("2026-12-05T19:28:00+01:00").unwrap(),
                 updated_at: Some(Date::parse_iso8601("2026-12-05T19:30:45+01:00").unwrap()),
                 content: "Line 1\n\n- bullet".to_string(),
+                is_pinned: true,
+                tags: vec!["travel".to_string()],
+                notebook: "Trips".to_string(),
             },
             Entry {
                 id: Uuid::now_v7(),
@@ -286,17 +336,22 @@ mod tests {
                 date: Date::parse_iso8601("2026-12-05T21:10:05+02:00").unwrap(),
                 updated_at: None,
                 content: "Untitled entry across timezones.".to_string(),
+                is_pinned: false,
+                tags: Vec::new(),
+                notebook: String::new(),
             },
         ];
 
         let md = export_to_markdown(&entries);
         assert!(md.contains("exported_at:"));
         assert!(md.contains("entries_count: 2"));
+        assert!(md.contains("<!-- notebook: Trips -->"));
 
         let parsed = parse_markdown_export(&md).unwrap();
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].id, entries[0].id);
         assert_eq!(parsed[0].title, "Travel Note");
+        assert_eq!(parsed[0].notebook, "Trips");
         assert_eq!(parsed[0].date, entries[0].date);
         assert_eq!(parsed[0].updated_at, entries[0].updated_at);
         assert_eq!(parsed[1].title, "");
