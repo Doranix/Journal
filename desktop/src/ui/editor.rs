@@ -7,6 +7,8 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use crate::core::entry::Entry;
 use crate::core::i18n::{I18n, Language};
+pub use journal_core::markdown::MdFormat;
+use journal_core::markdown::apply_markdown_wrap_bytes;
 use crate::ui::design::fonts::{FONT_LORA_REGULAR, FONT_LORA_SEMIBOLD};
 use crate::ui::design::icons;
 use crate::ui::design::reticle::reticle;
@@ -37,95 +39,28 @@ impl<'a> markdown::Viewer<'a, markdown::Uri> for EditorialViewer {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MdFormat {
-    H1,
-    H2,
-    Bold,
-    Italic,
-    Quote,
-    Code,
-    Bullet,
-    Checkbox,
-    Rule,
-}
-
+/// Wraps or toggles Markdown syntax around the active selection without losing selected text.
+/// If nothing is selected, inserts empty symmetric markers and positions the cursor inside.
 pub fn apply_md_format(content: &mut text_editor::Content, fmt: MdFormat) {
-    let sel = content.selection().unwrap_or_default();
-    let replacement = match fmt {
-        MdFormat::H1 => {
-            if sel.is_empty() {
-                "# ".to_string()
-            } else {
-                format!("# {sel}")
-            }
+    if let Some(sel) = content.selection() {
+        if !sel.is_empty() {
+            let (wrapped, _, _) = apply_markdown_wrap_bytes(&sel, 0, sel.len(), fmt);
+            content.perform(text_editor::Action::Edit(text_editor::Edit::Paste(
+                Arc::new(wrapped),
+            )));
+            return;
         }
-        MdFormat::H2 => {
-            if sel.is_empty() {
-                "## ".to_string()
-            } else {
-                format!("## {sel}")
-            }
-        }
-        MdFormat::Bold => {
-            if sel.is_empty() {
-                "**text**".to_string()
-            } else {
-                format!("**{sel}**")
-            }
-        }
-        MdFormat::Italic => {
-            if sel.is_empty() {
-                "*text*".to_string()
-            } else {
-                format!("*{sel}*")
-            }
-        }
-        MdFormat::Quote => {
-            if sel.is_empty() {
-                "> ".to_string()
-            } else {
-                sel.lines()
-                    .map(|l| format!("> {l}"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-        }
-        MdFormat::Code => {
-            if sel.contains('\n') {
-                format!("```\n{sel}\n```")
-            } else if sel.is_empty() {
-                "`code`".to_string()
-            } else {
-                format!("`{sel}`")
-            }
-        }
-        MdFormat::Bullet => {
-            if sel.is_empty() {
-                "- ".to_string()
-            } else {
-                sel.lines()
-                    .map(|l| format!("- {l}"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-        }
-        MdFormat::Checkbox => {
-            if sel.is_empty() {
-                "- [ ] ".to_string()
-            } else {
-                sel.lines()
-                    .map(|l| format!("- [ ] {l}"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-        }
-        MdFormat::Rule => "\n---\n".to_string(),
-    };
+    }
 
+    // Empty selection: insert clean markers and step cursor back inside inline pairs.
+    let (inserted, cursor_byte, _) = apply_markdown_wrap_bytes("", 0, 0, fmt);
+    let tail_chars = inserted[cursor_byte..].chars().count();
     content.perform(text_editor::Action::Edit(text_editor::Edit::Paste(
-        Arc::new(replacement),
+        Arc::new(inserted),
     )));
+    for _ in 0..tail_chars {
+        content.perform(text_editor::Action::Move(text_editor::Motion::Left));
+    }
 }
 
 pub fn format_duration(secs: u32) -> String {
@@ -142,7 +77,7 @@ pub struct EditorStateView<'a> {
     pub draft_date: &'a str,
     pub draft_time: &'a str,
     pub draft_notebook: &'a str,
-    pub available_notebooks: &'a [String],
+    pub available_notebooks: &'a [(String, usize)],
     pub editor_content: &'a text_editor::Content,
     pub markdown_items: &'a [markdown::Item],
     pub preview_items: &'a [markdown::Item],
@@ -160,6 +95,7 @@ pub struct EditorActions<Message> {
     pub on_cancel_edit: Message,
     pub on_toggle_preview: Message,
     pub on_toggle_pin: Message,
+    pub on_copy_entry: Message,
     pub on_delete_entry: Message,
     pub on_toggle_date_picker: Message,
     pub on_toggle_dictation: Message,
@@ -304,6 +240,7 @@ pub fn view_editor<'a, Message: Clone + 'a>(
     } else {
         let pal_edit = pal.clone();
         let pal_pin = pal.clone();
+        let pal_copy = pal.clone();
         let pal_del = pal.clone();
         let is_pinned = entry.is_pinned;
         row![
@@ -355,6 +292,22 @@ pub fn view_editor<'a, Message: Clone + 'a>(
                     }
                 })
                 .on_press(actions.on_toggle_pin),
+                pal.accent_solid,
+            ),
+            reticle(
+                button(
+                    row![
+                        icons::icon(icons::COPY, 14.0, pal.txt_secondary),
+                        text(I18n::BtnCopy.tr(lang))
+                            .size(13)
+                            .font(FONT_LORA_REGULAR),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([7, 12])
+                .style(move |_t, s| pal_copy.secondary_btn_style(s))
+                .on_press(actions.on_copy_entry),
                 pal.accent_solid,
             ),
             reticle(
@@ -733,7 +686,7 @@ pub fn view_editor<'a, Message: Clone + 'a>(
                 })
                 .on_press((actions.on_notebook_change)(String::new())),
             );
-            for nb in state.available_notebooks {
+            for (nb, _) in state.available_notebooks {
                 let active = state.draft_notebook.trim() == nb.as_str();
                 let p_nb = pal.clone();
                 let nb_owned = nb.clone();

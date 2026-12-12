@@ -236,9 +236,9 @@ object Strings {
     }
 
     fun backupLabel(l: AppLanguage) = when (l) {
-        AppLanguage.UK -> "Експорт та міграція (v3)"
-        AppLanguage.EN -> "Export & Migration (v3)"
-        AppLanguage.PL -> "Eksport i migracja (v3)"
+        AppLanguage.UK -> "Експорт та імпорт"
+        AppLanguage.EN -> "Export & Import"
+        AppLanguage.PL -> "Eksport i import"
     }
 
     fun exportJson(l: AppLanguage) = when (l) {
@@ -323,5 +323,101 @@ object Strings {
         AppLanguage.UK -> "Щоденник: Особистий (або напр. Робота, Сни)..."
         AppLanguage.EN -> "Notebook: Personal (or e.g. Work, Dreams)..."
         AppLanguage.PL -> "Notatnik: Osobisty (lub np. Praca, Sny)..."
+    }
+
+    fun copy(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Копіювати"
+        AppLanguage.EN -> "Copy"
+        AppLanguage.PL -> "Kopiuj"
+    }
+
+    fun copied(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Скопійовано в буфер обміну"
+        AppLanguage.EN -> "Copied to clipboard"
+        AppLanguage.PL -> "Skopiowano do schowka"
+    }
+
+    fun selectAll(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Усі"
+        AppLanguage.EN -> "All"
+        AppLanguage.PL -> "Wszystkie"
+    }
+
+    fun selectedCount(count: Int, l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Обрано: $count"
+        AppLanguage.EN -> "Selected: $count"
+        AppLanguage.PL -> "Zaznaczono: $count"
+    }
+
+    fun moveNotebook(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "У щоденник"
+        AppLanguage.EN -> "Move"
+        AppLanguage.PL -> "Przenieś"
+    }
+
+    fun exportTitle(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Експорт записів"
+        AppLanguage.EN -> "Export Entries"
+        AppLanguage.PL -> "Eksport wpisów"
+    }
+
+    fun exportSource(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Що експортувати"
+        AppLanguage.EN -> "Source"
+        AppLanguage.PL -> "Źródło"
+    }
+
+    fun exportFormat(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Формат (розширення підставляється автоматично)"
+        AppLanguage.EN -> "Format (extension added automatically)"
+        AppLanguage.PL -> "Format (rozszerzenie dodawane automatycznie)"
+    }
+
+    fun exportNow(count: Int, l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Експортувати ($count)"
+        AppLanguage.EN -> "Export ($count)"
+        AppLanguage.PL -> "Eksportuj ($count)"
+    }
+
+    fun importTitle(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Імпорт із прев'ю"
+        AppLanguage.EN -> "Import Preview"
+        AppLanguage.PL -> "Podgląd importu"
+    }
+
+    fun pickImportFile(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Обрати файл (JSON / MD / ZIP)"
+        AppLanguage.EN -> "Choose file (JSON / MD / ZIP)"
+        AppLanguage.PL -> "Wybierz plik (JSON / MD / ZIP)"
+    }
+
+    fun targetNotebookHint(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Нотатник (необов'язково, інакше як у файлі)"
+        AppLanguage.EN -> "Target notebook (optional)"
+        AppLanguage.PL -> "Docelowy notatnik (opcjonalnie)"
+    }
+
+    fun extraTagHint(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Додати #тег усім (необов'язково)"
+        AppLanguage.EN -> "Add #tag to all (optional)"
+        AppLanguage.PL -> "Dodaj #tag do wszystkich (opcjonalnie)"
+    }
+
+    fun importNow(count: Int, l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Імпортувати ($count)"
+        AppLanguage.EN -> "Import ($count)"
+        AppLanguage.PL -> "Importuj ($count)"
+    }
+
+    fun syncedAt(time: String, l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Синхр. · $time"
+        AppLanguage.EN -> "Synced · $time"
+        AppLanguage.PL -> "Synchr. · $time"
+    }
+
+    fun autoSyncHint(l: AppLanguage) = when (l) {
+        AppLanguage.UK -> "Автоматична синхронізація при відкритті, збереженні та по Wi-Fi активна."
+        AppLanguage.EN -> "Automatic sync on open, save, and Wi-Fi is active."
+        AppLanguage.PL -> "Automatyczna synchronizacja przy otwarciu, zapisie i Wi-Fi jest aktywna."
     }
 }

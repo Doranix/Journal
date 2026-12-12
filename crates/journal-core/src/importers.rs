@@ -1,13 +1,132 @@
 use std::fs;
 use std::io::{Cursor, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local, TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::data::{parse_json_export, parse_markdown_export};
+use crate::data::{export_to_json, parse_json_export, parse_markdown_export};
 use crate::entry::{Date, Entry, merge_tags, normalize_notebook, tags_from_storage, tags_to_storage};
+use crate::i18n::Language;
+use crate::pdf::export_entries_to_pdf;
+
+/// Export output format chosen explicitly by the user before saving.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFileFormat {
+    Pdf,
+    Markdown,
+    Json,
+}
+
+impl ExportFileFormat {
+    pub fn extension(&self) -> &'static str {
+        match self {
+            ExportFileFormat::Pdf => "pdf",
+            ExportFileFormat::Markdown => "md",
+            ExportFileFormat::Json => "json",
+        }
+    }
+}
+
+/// Ensures `path` carries the expected extension (case-insensitive), appending it when absent
+/// or mismatched (fixes Linux XDG Portal / GTK save dialogs that drop extensions).
+pub fn ensure_extension(path: &mut PathBuf, ext: &str) {
+    let clean_ext = ext.trim_start_matches('.');
+    let matches = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case(clean_ext))
+        .unwrap_or(false);
+    if !matches {
+        let mut os = path.as_os_str().to_os_string();
+        os.push(".");
+        os.push(clean_ext);
+        *path = PathBuf::from(os);
+    }
+}
+
+/// Builds a clean default export filename with automatic extension, e.g. `Читання_2026-12-12.pdf`.
+pub fn suggested_export_filename(scope_label: &str, ext: &str) -> String {
+    let date = Date::now().date_input_value();
+    let slug = slugify(scope_label);
+    let prefix = if slug.is_empty() { "journal" } else { &slug };
+    format!("{prefix}_{date}.{}", ext.trim_start_matches('.'))
+}
+
+/// Imports entries from multiple selected files and/or folders in one operation.
+pub fn import_auto_from_paths(paths: &[PathBuf]) -> Result<Vec<Entry>, String> {
+    let mut all = Vec::new();
+    let mut last_err: Option<String> = None;
+    for path in paths {
+        match import_auto_from_path(path) {
+            Ok(entries) => all.extend(entries),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    if all.is_empty() {
+        return Err(last_err.unwrap_or_else(|| "No supported entries found".to_string()));
+    }
+    Ok(all)
+}
+
+/// Exports each entry into its own file (`Markdown`, `Json`, or `Pdf`) inside `dest_dir`.
+pub fn export_entries_as_separate_files(
+    entries: &[Entry],
+    format: ExportFileFormat,
+    dest_dir: &Path,
+    lang: Language,
+    fonts: Option<(&[u8], &[u8], &[u8], &[u8])>,
+) -> Result<usize, String> {
+    if format == ExportFileFormat::Markdown {
+        return export_markdown_folder(entries, dest_dir);
+    }
+    fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("Failed to create export folder: {e}"))?;
+
+    for entry in entries {
+        let date_prefix = entry.date.date_input_value();
+        let slug = slugify(&entry.title);
+        let short_id = &entry.id.simple().to_string()[..8];
+        let ext = format.extension();
+        let filename = if slug.is_empty() {
+            format!("{date_prefix}_{short_id}.{ext}")
+        } else {
+            format!("{date_prefix}_{slug}_{short_id}.{ext}")
+        };
+
+        match format {
+            ExportFileFormat::Json => {
+                let json = export_to_json(std::slice::from_ref(entry))?;
+                fs::write(dest_dir.join(filename), json)
+                    .map_err(|e| format!("Failed to write JSON file: {e}"))?;
+            }
+            ExportFileFormat::Pdf => {
+                let Some((r, b, i, bi)) = fonts else {
+                    return Err("PDF fonts not provided".to_string());
+                };
+                let title = if entry.title.trim().is_empty() {
+                    entry.date.format_human(lang)
+                } else {
+                    entry.title.trim().to_string()
+                };
+                let pdf_bytes = export_entries_to_pdf(
+                    std::slice::from_ref(entry),
+                    &title,
+                    lang,
+                    r,
+                    b,
+                    i,
+                    bi,
+                )?;
+                fs::write(dest_dir.join(filename), pdf_bytes)
+                    .map_err(|e| format!("Failed to write PDF file: {e}"))?;
+            }
+            ExportFileFormat::Markdown => unreachable!(),
+        }
+    }
+    Ok(entries.len())
+}
 
 /// Auto-detects and imports entries from a file path (Journal v2 JSON/MD, Day One JSON/ZIP,
 /// Diarium JSON, Journey JSON/ZIP, or a folder of Markdown files like Obsidian/Logseq).

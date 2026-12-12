@@ -2,21 +2,22 @@
 
 **Journal** is a fast, lightweight, privacy-first personal journal for **Linux**, **Windows**, **macOS**, and **Android**. Built around a shared **Rust** core (`journal-core`) with a native GPU desktop interface (**Iced 0.14**) and a native **Android** app (**Kotlin + Jetpack Compose + UniFFI**). Everything stays strictly local — powered by SQLite v4 with FTS5 full-text search, clean editorial **Lora** typography, `#tags` & pinned entries, Markdown reading and editing, offline/system dictation, encrypted LAN QR sync with conflict copies & mDNS, migration importers, archival Lora PDF export, and SHA-256 verified updates from GitHub Releases.
 
-> UI Design System & Component Specification: [DESIGN_SPEC.md](DESIGN_SPEC.md)
+> UI Design System: [DESIGN_SPEC.md](DESIGN_SPEC.md) · Codebase Map: [ARCHITECTURE.md](ARCHITECTURE.md)
 
 ---
 
-## Highlights (v3.0.0)
+## Highlights (v4.0.0)
 
-- **Cross-Platform Native Architecture (Linux, Windows, macOS, Android)** — one Rust monorepo (`crates/journal-core`, `crates/journal-ffi`, `desktop/`, `android/`) powers native GPU Desktop apps (Iced 0.14) and native Android (Jetpack Compose via UniFFI) with full feature parity.
-- **SQLite v4 Full-Text Search (FTS5), `#Tags`, Pins & Lightweight Notebooks** — instant BM25 search with diacritic-insensitive matching across English, Ukrainian, and Polish (`unicode61 remove_diacritics 2`), automatic Unicode inline `#tag` extraction, pinned entries, and optional lightweight notebooks (zero UI clutter until you create a second notebook, automatically synced over LAN).
+- **Automatic Background LAN Sync & Live Updates** — once paired, Journal syncs silently on app open, ~3s after saving/editing/importing, and live over local Wi-Fi when both Desktop and Android are open (via mDNS peer discovery + Android foreground listener & periodic Wi-Fi-only WorkManager). Desktop also supports headless `--sync-now` CLI syncing for scripts/cron, and every sync displays a clear `HH:MM` timestamp badge.
+- **Smart Markdown Selection Wrapping** — formatting toolbar buttons (`H1`, `H2`, `B`, `I`, `>`, `</>`, `•`, `[ ]`, `—`) wrap and toggle selected text on both Desktop and Android instead of overwriting it, powered by one shared Unicode/UTF-16-safe formatter in `journal-core`.
+- **Unified Export & Symmetric Import Preview** — one clean dialog to export **All**, **Selected**, a **Notebook**, or a **`#Tag`** into **PDF (Lora)**, **Markdown (single file or 1-file-per-entry folder)**, or **JSON**, with automatic filename & extension enforcement. Importing (including Desktop Drag & Drop of files/folders) shows a dry-run preview of new vs duplicate entries and lets you assign a target notebook or `#tag` before writing to SQLite.
+- **Multi-Select & 1-Click Copy** — select multiple entries (or long-press on Android) for batch export, notebook move, pin, or delete; copy any formatted entry to clipboard in 1 click. Sidebar & list cards wrap long titles across 2 lines so series suffixes stay visible.
+- **Lean Footprint & Broad Linux Compatibility** — size-optimized Rust release profile (`opt-level = "z"`, thin LTO, stripped symbols), Android R8 shrinking + custom vector icons replacing `material-icons-extended`, and Linux builds compiled against `glibc 2.35+` (supporting Ubuntu 22.04+, Pop!_OS 22.04, Debian 12+, Fedora, Arch).
+- **SQLite v4 Full-Text Search (FTS5), `#Tags`, Pins & Lightweight Notebooks** — instant BM25 search with diacritic-insensitive matching across English, Ukrainian, and Polish (`unicode61 remove_diacritics 2`), automatic Unicode inline `#tag` extraction, pinned entries, and optional lightweight notebooks.
 - **Anti-Data-Loss & Rolling Local Backups** — debounced draft auto-save + unsaved-changes protection on both Desktop and Android, plus automatic daily atomic SQLite snapshots (`backups/journal_YYYY-MM-DD.db`, retaining the last 7 snapshots via `VACUUM INTO`).
-- **Encrypted Local-Network Sync (QR + `ChaCha20-Poly1305` + mDNS + Conflict Copies)** — 100% standalone with zero open ports until you pair a device. Scan a single-use 120s QR code to establish a 256-bit shared key; mDNS automatically rediscovers paired devices if DHCP changes your LAN IP; concurrent offline edits on both devices automatically preserve a `[Conflict]` copy so zero words are ever lost.
-- **Low-Friction Mobile Capture** — Android Home-screen Widget (`+ New entry` / `Dictate`), Quick Settings Tile, monthly calendar filter with calm dot rhythm (zero punishing streak counters), and optional gentle evening reminder (off by default).
-- **Migration Importers & Archival Export** — 1-click auto-import from **Day One** (JSON/ZIP), **Diarium** (JSON), **Journey** (JSON/ZIP), and **Markdown folders** (Obsidian/Logseq), plus export to **integrity-verified JSON/MD**, **Markdown folders** (1 file = 1 entry with YAML frontmatter), and **book-style PDF** with embedded `Lora` Unicode typography.
+- **Encrypted Local-Network Sync (QR + `ChaCha20-Poly1305` + mDNS + Conflict Copies)** — 100% standalone with zero open ports until you pair a device. Scan a single-use 120s QR code to establish a 256-bit shared key; concurrent offline edits automatically preserve a `[Conflict]` copy so zero words are ever lost.
 - **SHA-256 Verified Auto-Updates (`latest.json`)** — rate-limit-free update checks on stable releases across Linux, Windows, macOS, and Android.
-- **Editorial Reading Typography (`Lora`) & 4 Atmospheric Themes** — centered ~68ch (`640px`/`640dp`) reading column, `17px`/`17sp` base size, `1.65` line height, and *Morning*, *Day*, *Evening*, and *Night* themes.
-- **Multilingual UI** — instant switching between **English**, **Ukrainian**, and **Polish**.
+- **Editorial Reading Typography (`Lora`) & 4 Atmospheric Themes** — centered ~68ch (`640px`/`640dp`) reading column, `17px`/`17sp` base size, `1.65` line height, *Morning*, *Day*, *Evening*, and *Night* themes, and instant switching between **English**, **Ukrainian**, and **Polish**.
 
 ---
 
@@ -30,17 +31,17 @@ Pre-built binaries, native desktop installers, macOS `.dmg`, and Android APKs ar
 
 ### Android (8.0+ / ARM64 & ARMv7)
 
-- Download `Journal_3.0.0_android-universal.apk` from GitHub Releases and install it on your phone.
+- Download `Journal_4.0.0_android-universal.apk` from GitHub Releases and install it on your phone.
 - Add the **Journal Quick Widget** to your Home screen or **Journal Entry** to Quick Settings for 1-tap capture and voice dictation.
 - To pair with Desktop Journal on the same Wi-Fi network:
   1. On Desktop, open **Menu → LAN Sync → Show QR code** (if your Linux/Windows firewall is active, allow local TCP port `48721`).
   2. On Android, tap the **Sync** icon in the top bar → **Scan QR code from PC**.
-  3. Devices exchange encrypted keys and sync immediately; future syncs work in one tap (with automatic mDNS IP refresh if DHCP changes your PC's IP).
+  3. Devices exchange encrypted keys and sync automatically on open, after edits, and on Wi-Fi (with automatic mDNS IP refresh if DHCP changes your PC's IP).
 
 ### Windows (10 / 11, x86_64)
 
-- **Recommended (`.exe` NSIS Installer):** Download `Journal_3.0.0_x64-setup.exe`, run it, choose your installer language (English / Ukrainian / Polish), and launch **Journal** from the Start Menu.
-- **MSI Package (`.msi`):** Download `Journal_3.0.0_x64_en-US.msi` and double-click to install.
+- **Recommended (`.exe` NSIS Installer):** Download `Journal_4.0.0_x64-setup.exe`, run it, choose your installer language (English / Ukrainian / Polish), and launch **Journal** from the Start Menu.
+- **MSI Package (`.msi`):** Download `Journal_4.0.0_x64_en-US.msi` and double-click to install.
 - **Portable (`.zip`):** Download `Journal-windows-x86_64-portable.zip`, extract `Journal.exe` anywhere, and run it directly.
 
 ---
@@ -50,13 +51,13 @@ Pre-built binaries, native desktop installers, macOS `.dmg`, and Android APKs ar
 - **Option 1 — `.deb` Package (Recommended):**
   ```bash
   sudo apt update
-  sudo apt install ./Journal_3.0.0_amd64.deb
+  sudo apt install ./Journal_4.0.0_amd64.deb
   ```
-  > Dependencies declare `libgtk-3-0t64 | libgtk-3-0` and `libasound2t64 | libasound2`, supporting Ubuntu 22.04/24.04+, Debian 12/13, Linux Mint 21/22, and Pop!_OS.
+  > Built against `glibc 2.35+` and declaring `libgtk-3-0t64 | libgtk-3-0` and `libasound2t64 | libasound2`, supporting Ubuntu 22.04/24.04+, Debian 12/13, Linux Mint 21/22, and Pop!_OS 22.04+.
 - **Option 2 — Portable `.AppImage`:**
   ```bash
-  chmod +x Journal_3.0.0_x86_64.AppImage
-  ./Journal_3.0.0_x86_64.AppImage
+  chmod +x Journal_4.0.0_x86_64.AppImage
+  ./Journal_4.0.0_x86_64.AppImage
   ```
 
 ---
@@ -64,14 +65,14 @@ Pre-built binaries, native desktop installers, macOS `.dmg`, and Android APKs ar
 ### Arch Linux / CachyOS / Manjaro / EndeavourOS
 
 - **Option 1 — Pacman / `PKGBUILD` (Recommended):**
-  Download `PKGBUILD` and `Journal_3.0.0_x86_64.tar.gz` into the same directory, then build and install cleanly via `pacman`:
+  Download `PKGBUILD` and `Journal_4.0.0_x86_64.tar.gz` into the same directory, then build and install cleanly via `pacman`:
   ```bash
   makepkg -si
   ```
 - **Option 2 — Portable `.AppImage`:**
   ```bash
-  chmod +x Journal_3.0.0_x86_64.AppImage
-  ./Journal_3.0.0_x86_64.AppImage
+  chmod +x Journal_4.0.0_x86_64.AppImage
+  ./Journal_4.0.0_x86_64.AppImage
   ```
   *(Make sure runtime packages are present: `sudo pacman -S gtk3 alsa-lib libxkbcommon vulkan-icd-loader`.)*
 
@@ -81,12 +82,12 @@ Pre-built binaries, native desktop installers, macOS `.dmg`, and Android APKs ar
 
 - **Option 1 — `.rpm` Package (Recommended):**
   ```bash
-  sudo dnf install ./Journal-3.0.0-1.x86_64.rpm
+  sudo dnf install ./Journal-4.0.0-1.x86_64.rpm
   ```
 - **Option 2 — Portable `.AppImage`:**
   ```bash
-  chmod +x Journal_3.0.0_x86_64.AppImage
-  ./Journal_3.0.0_x86_64.AppImage
+  chmod +x Journal_4.0.0_x86_64.AppImage
+  ./Journal_4.0.0_x86_64.AppImage
   ```
 
 ---
@@ -95,12 +96,12 @@ Pre-built binaries, native desktop installers, macOS `.dmg`, and Android APKs ar
 
 - **Option 1 — `.rpm` Package:**
   ```bash
-  sudo zypper install --allow-unsigned-rpm ./Journal-3.0.0-1.x86_64.rpm
+  sudo zypper install --allow-unsigned-rpm ./Journal-4.0.0-1.x86_64.rpm
   ```
 - **Option 2 — Portable `.AppImage`:**
   ```bash
-  chmod +x Journal_3.0.0_x86_64.AppImage
-  ./Journal_3.0.0_x86_64.AppImage
+  chmod +x Journal_4.0.0_x86_64.AppImage
+  ./Journal_4.0.0_x86_64.AppImage
   ```
 
 ---
@@ -109,9 +110,9 @@ Pre-built binaries, native desktop installers, macOS `.dmg`, and Android APKs ar
 
 - **NixOS:** Run the AppImage directly using `appimage-run`:
   ```bash
-  nix-shell -p appimage-run --run "appimage-run ./Journal_3.0.0_x86_64.AppImage"
+  nix-shell -p appimage-run --run "appimage-run ./Journal_4.0.0_x86_64.AppImage"
   ```
-- **Void Linux / Alpine / Gentoo / Generic Linux:** Either run `Journal_3.0.0_x86_64.AppImage` or download the standalone `Journal-linux-x86_64` binary (supports atomic in-place self-updates when installed in a user-writable location such as `~/.local/bin/Journal`).
+- **Void Linux / Alpine / Gentoo / Generic Linux:** Either run `Journal_4.0.0_x86_64.AppImage` or download the standalone `Journal-linux-x86_64` binary (supports atomic in-place self-updates when installed in a user-writable location such as `~/.local/bin/Journal`, as well as headless `Journal --sync-now` for automated LAN syncing).
 
 ---
 
@@ -267,29 +268,34 @@ cargo generate-rpm -p desktop
 
 ## Project Architecture
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full diagram and module map.
+
 ```text
 Journal/
-├── Cargo.toml                           # Cargo workspace root (v3.0.0)
+├── Cargo.toml                           # Cargo workspace root (v4.0.0)
+├── ARCHITECTURE.md                      # Architecture diagram & "Where to find X?" map
 ├── crates/
 │   ├── journal-core/                    # Shared cross-platform Rust core
 │   │   └── src/
 │   │       ├── entry.rs                 # ISO-8601 Date & UUIDv7 Entry model
-│   │       ├── storage.rs               # SQLite v3, migrations (v1→v3), tombstones & LWW sync merge
+│   │       ├── storage/                 # SQLite v4 (mod.rs, migrations.rs, sync_merge.rs)
 │   │       ├── journal.rs               # Journal state manager
-│   │       ├── data.rs                  # Integrity-checked JSON & Markdown v2 export/import
-│   │       ├── sync.rs                  # ChaCha20-Poly1305 LAN sync protocol & QR SVG pairing
+│   │       ├── markdown.rs              # Shared UTF-8/UTF-16 selection wrap & clipboard formatter
+│   │       ├── data.rs / importers.rs   # JSON/MD v2, Day One / Diarium / Journey / Obsidian
+│   │       ├── pdf.rs                   # Book-style archival PDF renderer (Lora TTF)
+│   │       ├── sync.rs                  # ChaCha20-Poly1305 LAN sync, mDNS watcher & QR SVG
 │   │       ├── updater.rs               # Rate-limit-free latest.json updater + SHA-256 verifier
 │   │       └── i18n.rs                  # Localization (En / Uk / Pl)
 │   └── journal-ffi/                     # UniFFI bindings + bindgen CLI for Android (Kotlin)
-├── desktop/                             # Iced 0.14 GPU desktop application
+├── desktop/                             # Iced 0.14 GPU desktop app + headless --sync-now CLI
 │   └── src/
-│       ├── core/                        # Desktop Whisper STT, cpal audio, TOML config, file dialogs
+│       ├── core/                        # Desktop Whisper STT, cpal audio, TOML config, dialogs
 │       ├── data/                        # Embedded Lora TTF family & app icon
-│       └── ui/                          # Atmospheric themes, editor, calendar, sync & update modals
-└── android/                             # Kotlin + Jetpack Compose Android app
+│       └── ui/                          # Atmospheric themes, app/, editor, data_modals, modals
+└── android/                             # Kotlin + Jetpack Compose Android app (R8 shrunk)
     └── app/src/main/
         ├── res/                         # Embedded Lora TTFs, launcher icon, FileProvider config
-        └── java/io/nindor/journal/      # 4 themes, ViewModel, Compose UI, dictation & QR scanner
+        └── java/io/nindor/journal/      # Themes, ViewModel, Wi-Fi AutoSync, modular Compose UI
 ```
 
 ---

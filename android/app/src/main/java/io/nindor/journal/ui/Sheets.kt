@@ -20,10 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -88,7 +85,7 @@ fun SyncSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(Icons.Rounded.Sync, contentDescription = null, tint = pal.accentSolid)
+                Icon(JournalIcons.Sync, contentDescription = null, tint = pal.accentSolid)
                 Text(
                     text = Strings.syncTitle(lang),
                     fontFamily = LoraFontFamily,
@@ -205,6 +202,14 @@ fun SyncSheet(
                         }
                     }
                 }
+
+                Text(
+                    text = Strings.autoSyncHint(lang),
+                    fontFamily = LoraFontFamily,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = pal.txtSecondary,
+                )
             }
 
             Button(
@@ -216,7 +221,7 @@ fun SyncSheet(
                     contentColor = pal.txtInverse,
                 ),
             ) {
-                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(JournalIcons.QrScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = Strings.scanQr(lang),
@@ -281,10 +286,8 @@ fun SettingsSheet(
     onSelectTheme: (JournalThemeMode) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onToggleReminder: (Boolean) -> Unit,
-    onExportJson: () -> Unit,
-    onExportMarkdown: () -> Unit,
-    onExportPdf: () -> Unit,
-    onImportBackup: () -> Unit,
+    onOpenExport: () -> Unit,
+    onOpenImport: () -> Unit,
     onCheckUpdates: () -> Unit,
 ) {
     val pal = LocalJournalPalette.current
@@ -413,7 +416,7 @@ fun SettingsSheet(
 
             HorizontalDivider(color = pal.borderSubtle)
 
-            // v3 Backups, PDF & Migration
+            // Unified Export & Import Preview (v4)
             Text(
                 text = Strings.backupLabel(lang),
                 fontFamily = LoraFontFamily,
@@ -423,36 +426,25 @@ fun SettingsSheet(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = onExportJson,
+                    onClick = onOpenExport,
                     modifier = Modifier.weight(1f),
-                    border = BorderStroke(1.dp, pal.borderMain),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    border = BorderStroke(1.dp, pal.accentSolid),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                 ) {
-                    Text(Strings.exportJson(lang), fontFamily = LoraFontFamily, fontSize = 12.sp, color = pal.txtPrimary)
+                    Icon(JournalIcons.Upload, contentDescription = null, tint = pal.accentSolid, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(Strings.exportTitle(lang), fontFamily = LoraFontFamily, fontSize = 12.sp, color = pal.accentSolid)
                 }
                 OutlinedButton(
-                    onClick = onExportMarkdown,
+                    onClick = onOpenImport,
                     modifier = Modifier.weight(1f),
                     border = BorderStroke(1.dp, pal.borderMain),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                 ) {
-                    Text(Strings.exportMd(lang), fontFamily = LoraFontFamily, fontSize = 12.sp, color = pal.txtPrimary)
+                    Icon(JournalIcons.Download, contentDescription = null, tint = pal.txtPrimary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(Strings.importTitle(lang), fontFamily = LoraFontFamily, fontSize = 12.sp, color = pal.txtPrimary)
                 }
-                OutlinedButton(
-                    onClick = onExportPdf,
-                    modifier = Modifier.weight(1f),
-                    border = BorderStroke(1.dp, pal.borderMain),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                ) {
-                    Text(Strings.exportPdf(lang), fontFamily = LoraFontFamily, fontSize = 12.sp, color = pal.txtPrimary)
-                }
-            }
-            OutlinedButton(
-                onClick = onImportBackup,
-                modifier = Modifier.fillMaxWidth(),
-                border = BorderStroke(1.dp, pal.accentSolid),
-            ) {
-                Text(Strings.importBackup(lang), fontFamily = LoraFontFamily, fontSize = 12.sp, color = pal.accentSolid)
             }
 
             HorizontalDivider(color = pal.borderSubtle)
@@ -473,7 +465,7 @@ fun SettingsSheet(
                     onClick = onCheckUpdates,
                     border = BorderStroke(1.dp, pal.borderMain),
                 ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, tint = pal.accentSolid, modifier = Modifier.size(16.dp))
+                    Icon(JournalIcons.Download, contentDescription = null, tint = pal.accentSolid, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(Strings.checkUpdates(lang), fontFamily = LoraFontFamily, fontSize = 12.sp, color = pal.txtPrimary)
                 }

@@ -27,6 +27,7 @@ pub enum PendingAction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfirmDialog {
     DeleteEntry { id: Uuid, title: String },
+    BatchDeleteEntries { ids: Vec<Uuid> },
     UnsavedChanges(PendingAction),
 }
 
@@ -71,7 +72,7 @@ fn theme_label(mode: SystemMode, lang: Language) -> &'static str {
     }
 }
 
-fn backdrop_box<'a, Message: Clone + 'a>(
+pub(crate) fn backdrop_box<'a, Message: Clone + 'a>(
     dim: bool,
     is_dark: bool,
     padding: Padding,
@@ -110,10 +111,8 @@ pub fn app_menu_overlay<'a, Message: Clone + 'a>(
     on_close: Message,
     on_noop: Message,
     on_select_mode: fn(SystemMode) -> Message,
-    on_import: Message,
-    on_import_folder: Message,
-    on_export: Message,
-    on_export_folder: Message,
+    on_open_import: Message,
+    on_open_export: Message,
     on_open_sync: Message,
     on_open_settings: Message,
     on_open_about: Message,
@@ -236,10 +235,8 @@ pub fn app_menu_overlay<'a, Message: Clone + 'a>(
                 let p = pal.clone();
                 move |_| p.rule_style()
             }),
-            menu_item(icons::IMPORT, I18n::BtnImport.tr(lang), on_import),
-            menu_item(icons::IMPORT, I18n::BtnImportFolder.tr(lang), on_import_folder),
-            menu_item(icons::EXPORT, I18n::BtnExport.tr(lang), on_export),
-            menu_item(icons::EXPORT, I18n::BtnExportFolder.tr(lang), on_export_folder),
+            menu_item(icons::IMPORT, I18n::BtnImport.tr(lang), on_open_import),
+            menu_item(icons::EXPORT, I18n::BtnExport.tr(lang), on_open_export),
             menu_item(icons::SYNC, I18n::BtnSync.tr(lang), on_open_sync),
             menu_item(icons::SETTINGS, I18n::BtnSettings.tr(lang), on_open_settings),
             menu_item(icons::INFO, I18n::BtnAbout.tr(lang), on_open_about),
@@ -1173,6 +1170,12 @@ pub fn sync_modal<'a, Message: Clone + 'a>(
                     .style(move |_| pal_card.card_style(false)),
             );
         }
+        content = content.push(
+            text(I18n::LblAutoSyncHint.tr(lang))
+                .size(11)
+                .font(FONT_LORA_REGULAR)
+                .color(pal.txt_secondary),
+        );
     }
 
     content = content.push(rule::horizontal(1).style({
@@ -1345,6 +1348,7 @@ pub fn confirm_modal<'a, Message: Clone + 'a>(
     on_cancel: Message,
     on_noop: Message,
     on_confirm_delete: fn(Uuid) -> Message,
+    on_confirm_batch_delete: fn(Vec<Uuid>) -> Message,
     on_save_and_proceed: fn(PendingAction) -> Message,
     on_discard_and_proceed: fn(PendingAction) -> Message,
 ) -> Element<'a, Message> {
@@ -1379,6 +1383,37 @@ pub fn confirm_modal<'a, Message: Clone + 'a>(
             (
                 I18n::MsgDeleteConfirmTitle.tr(lang),
                 format!("{} ({})", I18n::MsgDeleteConfirmBody.tr(lang), title),
+                btns.into(),
+            )
+        }
+        ConfirmDialog::BatchDeleteEntries { ids } => {
+            let pal_del = pal.clone();
+            let count = ids.len();
+            let btns = row![
+                Space::new().width(Length::Fill),
+                button(
+                    text(I18n::BtnCancel.tr(lang))
+                        .size(13)
+                        .font(FONT_LORA_REGULAR)
+                )
+                .padding([7, 14])
+                .style(move |_t, s| pal_cancel.secondary_btn_style(s))
+                .on_press(on_cancel.clone()),
+                button(
+                    text(format!("{} ({count})", I18n::BtnConfirmDelete.tr(lang)))
+                        .size(13)
+                        .font(FONT_LORA_SEMIBOLD)
+                )
+                .padding([7, 14])
+                .style(move |_t, s| pal_del.danger_btn_style(s))
+                .on_press(on_confirm_batch_delete(ids.clone())),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+
+            (
+                I18n::MsgDeleteConfirmTitle.tr(lang),
+                format!("{} ({count})", I18n::MsgDeleteConfirmBody.tr(lang)),
                 btns.into(),
             )
         }

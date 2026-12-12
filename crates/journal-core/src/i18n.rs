@@ -159,6 +159,32 @@ pub enum I18n {
     OptAllNotebooks,
     OptDefaultNotebook,
     PlaceholderNotebook,
+
+    // 12. v4: Копіювання, мультивибірка, експорт/імпорт та час синхронізації
+    BtnCopy,
+    MsgCopied,
+    BtnSelectMode,
+    BtnSelectAll,
+    LblSelectedCount,
+    BtnMoveNotebook,
+    LblExportTitle,
+    LblExportSource,
+    LblExportFormat,
+    LblExportMode,
+    OptSingleFile,
+    OptSeparateFiles,
+    LblImportTitle,
+    BtnPickFiles,
+    BtnPickFolder,
+    LblImportPreview,
+    LblTargetNotebook,
+    LblExtraTag,
+    PlaceholderOptionalNotebook,
+    PlaceholderOptionalTag,
+    BtnDoImport,
+    BtnDoExport,
+    LblLastSynced,
+    LblAutoSyncHint,
 }
 
 impl I18n {
@@ -708,6 +734,126 @@ impl I18n {
                 Language::Uk => "Особистий (або напр. Робота, Сни)...",
                 Language::En => "Personal (or e.g. Work, Dreams)...",
                 Language::Pl => "Osobisty (lub np. Praca, Sny)...",
+            },
+            I18n::BtnCopy => match lang {
+                Language::Uk => "Копіювати",
+                Language::En => "Copy",
+                Language::Pl => "Kopiuj",
+            },
+            I18n::MsgCopied => match lang {
+                Language::Uk => "Скопійовано в буфер обміну",
+                Language::En => "Copied to clipboard",
+                Language::Pl => "Skopiowano do schowka",
+            },
+            I18n::BtnSelectMode => match lang {
+                Language::Uk => "Вибрати",
+                Language::En => "Select",
+                Language::Pl => "Zaznacz",
+            },
+            I18n::BtnSelectAll => match lang {
+                Language::Uk => "Усі",
+                Language::En => "All",
+                Language::Pl => "Wszystkie",
+            },
+            I18n::LblSelectedCount => match lang {
+                Language::Uk => "Обрано",
+                Language::En => "Selected",
+                Language::Pl => "Zaznaczono",
+            },
+            I18n::BtnMoveNotebook => match lang {
+                Language::Uk => "У щоденник",
+                Language::En => "Notebook",
+                Language::Pl => "Notatnik",
+            },
+            I18n::LblExportTitle => match lang {
+                Language::Uk => "Експорт записів",
+                Language::En => "Export Entries",
+                Language::Pl => "Eksport wpisów",
+            },
+            I18n::LblExportSource => match lang {
+                Language::Uk => "Що експортувати",
+                Language::En => "Source",
+                Language::Pl => "Źródło",
+            },
+            I18n::LblExportFormat => match lang {
+                Language::Uk => "Формат (розширення підставиться автоматично)",
+                Language::En => "Format (extension added automatically)",
+                Language::Pl => "Format (rozszerzenie dodane automatycznie)",
+            },
+            I18n::LblExportMode => match lang {
+                Language::Uk => "Структура файлів",
+                Language::En => "File output",
+                Language::Pl => "Struktura plików",
+            },
+            I18n::OptSingleFile => match lang {
+                Language::Uk => "Один файл",
+                Language::En => "Single file",
+                Language::Pl => "Jeden plik",
+            },
+            I18n::OptSeparateFiles => match lang {
+                Language::Uk => "Окремі файли (папка)",
+                Language::En => "Separate files (folder)",
+                Language::Pl => "Osobne pliki (folder)",
+            },
+            I18n::LblImportTitle => match lang {
+                Language::Uk => "Імпорт записів",
+                Language::En => "Import Entries",
+                Language::Pl => "Import wpisów",
+            },
+            I18n::BtnPickFiles => match lang {
+                Language::Uk => "Обрати файл(и)",
+                Language::En => "Choose file(s)",
+                Language::Pl => "Wybierz plik(i)",
+            },
+            I18n::BtnPickFolder => match lang {
+                Language::Uk => "Обрати папку (.md)",
+                Language::En => "Choose folder (.md)",
+                Language::Pl => "Wybierz folder (.md)",
+            },
+            I18n::LblImportPreview => match lang {
+                Language::Uk => "Попередній перегляд (або перетягніть файли сюди)",
+                Language::En => "Preview (or drag & drop files here)",
+                Language::Pl => "Podgląd (lub przeciągnij pliki tutaj)",
+            },
+            I18n::LblTargetNotebook => match lang {
+                Language::Uk => "Призначити щоденник (необов'язково)",
+                Language::En => "Target notebook (optional)",
+                Language::Pl => "Docelowy notatnik (opcjonalnie)",
+            },
+            I18n::LblExtraTag => match lang {
+                Language::Uk => "Додати #тег усім (необов'язково)",
+                Language::En => "Add #tag to all (optional)",
+                Language::Pl => "Dodaj #tag do wszystkich (opcjonalnie)",
+            },
+            I18n::PlaceholderOptionalNotebook => match lang {
+                Language::Uk => "Залишити як у файлі, або впишіть назву...",
+                Language::En => "Keep original, or type notebook name...",
+                Language::Pl => "Zachowaj oryginał lub wpisz nazwę...",
+            },
+            I18n::PlaceholderOptionalTag => match lang {
+                Language::Uk => "напр. архів, dayone...",
+                Language::En => "e.g. archive, dayone...",
+                Language::Pl => "np. archiwum, dayone...",
+            },
+            I18n::BtnDoImport => match lang {
+                Language::Uk => "Імпортувати",
+                Language::En => "Import now",
+                Language::Pl => "Importuj",
+            },
+            I18n::BtnDoExport => match lang {
+                Language::Uk => "Експортувати",
+                Language::En => "Export now",
+                Language::Pl => "Eksportuj",
+            },
+            I18n::LblLastSynced => match lang {
+                Language::Uk => "Синхронізовано",
+                Language::En => "Synced",
+                Language::Pl => "Zsynchronizowano",
+            },
+            I18n::LblAutoSyncHint => match lang {
+                Language::Uk => "Автоматична синхронізація при відкритті, збереженні та появі пристрою в Wi-Fi активна.",
+                Language::En => "Automatic sync on open, save, and Wi-Fi peer discovery is active.",
+                Language::Pl => "Automatyczna synchronizacja przy otwarciu, zapisie i wykryciu w Wi-Fi jest aktywna.",
             },
         }
     }

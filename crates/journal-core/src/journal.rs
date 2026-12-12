@@ -2,7 +2,8 @@ use std::path::Path;
 use uuid::Uuid;
 use crate::entry::{Date, Entry, merge_tags};
 use crate::storage::{
-    ImportStats, JournalStorage, SearchHit, SqliteStorage, SyncApplyStats, SyncPeer, SyncRecord,
+    ImportPreview, ImportStats, JournalStorage, SearchHit, SqliteStorage, SyncApplyStats, SyncPeer,
+    SyncRecord,
 };
 
 #[derive(Clone)]
@@ -160,8 +161,51 @@ impl Journal {
         Ok(())
     }
 
+    pub fn batch_remove_entries(&mut self, ids: &[Uuid]) -> Result<usize, String> {
+        let count = self.storage.batch_delete_entries(ids)?;
+        if count > 0 {
+            self.entries.retain(|e| !ids.contains(&e.id));
+        }
+        Ok(count)
+    }
+
+    pub fn batch_set_notebook(&mut self, ids: &[Uuid], notebook: &str) -> Result<usize, String> {
+        let count = self.storage.batch_set_notebook(ids, notebook)?;
+        if count > 0 {
+            self.reload()?;
+        }
+        Ok(count)
+    }
+
+    pub fn batch_set_pinned(&mut self, ids: &[Uuid], pinned: bool) -> Result<usize, String> {
+        let count = self.storage.batch_set_pinned(ids, pinned)?;
+        if count > 0 {
+            self.reload()?;
+        }
+        Ok(count)
+    }
+
+    pub fn preview_import(&self, incoming: &[Entry]) -> Result<ImportPreview, String> {
+        self.storage.preview_import(incoming)
+    }
+
     pub fn import_entries(&mut self, incoming: Vec<Entry>) -> Result<ImportStats, String> {
         let stats = self.storage.import_entries(incoming)?;
+        if stats.added > 0 {
+            self.entries = self.storage.load_all()?;
+        }
+        Ok(stats)
+    }
+
+    pub fn import_entries_with_options(
+        &mut self,
+        incoming: Vec<Entry>,
+        target_notebook: Option<&str>,
+        extra_tag: Option<&str>,
+    ) -> Result<ImportStats, String> {
+        let stats =
+            self.storage
+                .import_entries_with_options(incoming, target_notebook, extra_tag)?;
         if stats.added > 0 {
             self.entries = self.storage.load_all()?;
         }

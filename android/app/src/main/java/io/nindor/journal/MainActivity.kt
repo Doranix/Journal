@@ -2,6 +2,9 @@ package io.nindor.journal
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -38,6 +41,8 @@ import io.nindor.journal.theme.AtmosphericBackground
 import io.nindor.journal.theme.JournalTheme
 import io.nindor.journal.ui.EntriesListScreen
 import io.nindor.journal.ui.EntryDetailScreen
+import io.nindor.journal.ui.ExportSheet
+import io.nindor.journal.ui.ImportPreviewSheet
 import io.nindor.journal.ui.SettingsSheet
 import io.nindor.journal.ui.SyncSheet
 import kotlinx.coroutines.launch
@@ -53,6 +58,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             JournalAppRoot(viewModel = viewModel)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.onAppForeground()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.onAppBackground()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -111,71 +126,47 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
         viewModel.setReminderEnabled(granted)
     }
 
-    // 4. SAF Export (JSON / Markdown / Lora PDF) & Auto-Migration Import
-    val exportJsonLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
+    // 4. Unified SAF Export Launchers (automatic filename + extension via journal-core)
+    val finishExport: (Uri?, ExportFormat) -> Unit = { uri, fmt ->
         if (uri != null) {
             scope.launch {
-                viewModel.buildExportPayload(isJson = true)
-                    .onSuccess { payload ->
-                        runCatching {
-                            context.contentResolver.openOutputStream(uri)?.use {
-                                it.write(payload.toByteArray(Charsets.UTF_8))
-                            }
-                        }.onSuccess {
-                            viewModel.postStatus("JSON backup exported")
-                        }.onFailure {
-                            viewModel.postStatus(it.message ?: "Export write failed")
+                val res = if (fmt == ExportFormat.PDF) {
+                    viewModel.buildScopedPdfBytes(context)
+                } else {
+                    viewModel.buildScopedExportText().map { it.toByteArray(Charsets.UTF_8) }
+                }
+                res.onSuccess { bytes ->
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    }.onSuccess {
+                        viewModel.closeExportSheet()
+                        if (state.exportScope == ExportScope.Selected) {
+                            viewModel.clearSelection()
                         }
+                        viewModel.postStatus("${fmt.label} exported")
+                    }.onFailure {
+                        viewModel.postStatus(it.message ?: "Export write failed")
                     }
-                    .onFailure { viewModel.postStatus(it.message ?: "Export failed") }
+                }.onFailure {
+                    viewModel.postStatus(it.message ?: "Export failed")
+                }
             }
         }
     }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ExportFormat.JSON.mime)
+    ) { uri -> finishExport(uri, ExportFormat.JSON) }
 
     val exportMdLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/markdown")
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                viewModel.buildExportPayload(isJson = false)
-                    .onSuccess { payload ->
-                        runCatching {
-                            context.contentResolver.openOutputStream(uri)?.use {
-                                it.write(payload.toByteArray(Charsets.UTF_8))
-                            }
-                        }.onSuccess {
-                            viewModel.postStatus("Markdown backup exported")
-                        }.onFailure {
-                            viewModel.postStatus(it.message ?: "Export write failed")
-                        }
-                    }
-                    .onFailure { viewModel.postStatus(it.message ?: "Export failed") }
-            }
-        }
-    }
+        ActivityResultContracts.CreateDocument(ExportFormat.MARKDOWN.mime)
+    ) { uri -> finishExport(uri, ExportFormat.MARKDOWN) }
 
     val exportPdfLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/pdf")
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                viewModel.buildPdfExportBytes(context)
-                    .onSuccess { bytes ->
-                        runCatching {
-                            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                        }.onSuccess {
-                            viewModel.postStatus("PDF exported (Lora)")
-                        }.onFailure {
-                            viewModel.postStatus(it.message ?: "PDF write failed")
-                        }
-                    }
-                    .onFailure { viewModel.postStatus(it.message ?: "PDF generation failed") }
-            }
-        }
-    }
+        ActivityResultContracts.CreateDocument(ExportFormat.PDF.mime)
+    ) { uri -> finishExport(uri, ExportFormat.PDF) }
 
+    // 5. SAF Import Launcher -> stages dry-run preview before writing to SQLite (#12)
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -190,7 +181,7 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
                 }
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: ByteArray(0)
-                viewModel.importAutoBackup(displayName, bytes)
+                viewModel.stageImportFile(displayName, bytes)
             }.onFailure {
                 viewModel.postStatus(it.message ?: "Failed to read backup file")
             }
@@ -243,15 +234,19 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
         }
     }
 
-    BackHandler(enabled = state.selectedEntryId != null) {
-        if (state.isEditing) {
-            if (state.isDirty) {
-                viewModel.saveDraft(exitEdit = true)
+    BackHandler(enabled = state.selectedEntryId != null || state.selectionMode) {
+        if (state.selectedEntryId != null) {
+            if (state.isEditing) {
+                if (state.isDirty) {
+                    viewModel.saveDraft(exitEdit = true)
+                } else {
+                    viewModel.cancelEdit()
+                }
             } else {
-                viewModel.cancelEdit()
+                viewModel.closeEntry()
             }
-        } else {
-            viewModel.closeEntry()
+        } else if (state.selectionMode) {
+            viewModel.clearSelection()
         }
     }
 
@@ -269,6 +264,16 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
                         onNextMonth = viewModel::nextCalendarMonth,
                         onSelectDay = viewModel::selectCalendarDay,
                         onSelectEntry = viewModel::openEntry,
+                        onToggleSelectionMode = viewModel::toggleSelectionMode,
+                        onLongPressEntry = viewModel::startSelectionWith,
+                        onToggleSelectEntry = viewModel::toggleSelectEntry,
+                        onSelectAllFiltered = viewModel::selectAllFiltered,
+                        onClearSelection = viewModel::clearSelection,
+                        onBatchExport = { viewModel.openExportSheet(ExportScope.Selected) },
+                        onBatchMoveNotebook = viewModel::batchMoveNotebook,
+                        onBatchPin = viewModel::batchPinSelected,
+                        onBatchDelete = viewModel::batchDeleteSelected,
+                        onQuickExportFiltered = { viewModel.openExportSheet() },
                         onNewEntry = { viewModel.startNewEntry(false) },
                         onOpenSync = { viewModel.setSyncSheetOpen(true) },
                         onOpenSettings = { viewModel.setSettingsSheetOpen(true) },
@@ -282,6 +287,16 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
                         onStartEdit = viewModel::startEditActive,
                         onTogglePreview = viewModel::togglePreview,
                         onTogglePin = viewModel::togglePinActive,
+                        onCopyEntry = {
+                            scope.launch {
+                                val text = viewModel.formatActiveEntryForClipboard()
+                                if (!text.isNullOrEmpty()) {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Journal", text))
+                                    viewModel.postStatus(Strings.copied(state.language))
+                                }
+                            }
+                        },
                         onSave = { viewModel.saveDraft(exitEdit = true) },
                         onCancelEdit = viewModel::cancelEdit,
                         onDelete = viewModel::deleteEntry,
@@ -290,7 +305,7 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
                         onDateYmdChange = viewModel::updateDraftDateYmd,
                         onTimeHmsChange = viewModel::updateDraftTimeHms,
                         onNotebookChange = viewModel::updateDraftNotebook,
-                        onInsertMarkdown = viewModel::insertMarkdownSnippet,
+                        onApplyMarkdown = viewModel::applyMarkdownFormat,
                         onSelectTag = viewModel::toggleTagFilter,
                         onSelectNotebook = { viewModel.selectNotebookFilter(it) },
                         onStartDictation = launchDictation,
@@ -338,10 +353,35 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
                             viewModel.setReminderEnabled(enable)
                         }
                     },
-                    onExportJson = { exportJsonLauncher.launch("journal_backup.json") },
-                    onExportMarkdown = { exportMdLauncher.launch("journal_backup.md") },
-                    onExportPdf = { exportPdfLauncher.launch("journal_book.pdf") },
-                    onImportBackup = {
+                    onOpenExport = { viewModel.openExportSheet() },
+                    onOpenImport = { viewModel.openImportSheet() },
+                    onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+                )
+            }
+
+            if (state.exportSheetOpen) {
+                ExportSheet(
+                    state = state,
+                    resolvedCount = viewModel.resolvedExportCount(),
+                    onDismiss = viewModel::closeExportSheet,
+                    onSelectScope = viewModel::setExportScope,
+                    onSelectFormat = viewModel::setExportFormat,
+                    onConfirmExport = {
+                        val suggested = viewModel.suggestedExportFilename()
+                        when (state.exportFormat) {
+                            ExportFormat.PDF -> exportPdfLauncher.launch(suggested)
+                            ExportFormat.MARKDOWN -> exportMdLauncher.launch(suggested)
+                            ExportFormat.JSON -> exportJsonLauncher.launch(suggested)
+                        }
+                    },
+                )
+            }
+
+            if (state.importSheetOpen) {
+                ImportPreviewSheet(
+                    state = state,
+                    onDismiss = viewModel::closeImportSheet,
+                    onPickFile = {
                         importLauncher.launch(
                             arrayOf(
                                 "application/json",
@@ -352,7 +392,9 @@ private fun JournalAppRoot(viewModel: JournalViewModel) {
                             )
                         )
                     },
-                    onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+                    onTargetNotebookChange = viewModel::setImportTargetNotebook,
+                    onExtraTagChange = viewModel::setImportExtraTag,
+                    onConfirmImport = viewModel::confirmStagedImport,
                 )
             }
         }

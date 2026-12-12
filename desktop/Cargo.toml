@@ -7,14 +7,14 @@ description.workspace = true
 
 [dependencies]
 journal-core = { path = "../crates/journal-core" }
-iced = { version = "0.14", features = ["tokio", "svg", "canvas", "markdown", "image", "advanced"] }
+iced = { version = "0.14", features = ["tokio", "svg", "canvas", "markdown", "advanced"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 toml = "1.1.4"
 chrono = { version = "0.4.45", features = ["serde"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 dirs = "6.0.0"
-image = "0.25.10"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "time", "sync", "fs"] }
 rfd = "0.17.2"
 cpal = "0.17"

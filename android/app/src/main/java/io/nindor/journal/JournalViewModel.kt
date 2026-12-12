@@ -3,6 +3,8 @@ package io.nindor.journal
 import android.app.Application
 import android.content.Context
 import android.os.Build
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.nindor.journal.theme.JournalThemeMode
@@ -13,26 +15,47 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.journal_ffi.FfiEntry
+import uniffi.journal_ffi.FfiImportPreview
 import uniffi.journal_ffi.FfiNotebookCount
 import uniffi.journal_ffi.FfiPeer
+import uniffi.journal_ffi.FfiSyncReport
 import uniffi.journal_ffi.FfiTagCount
 import uniffi.journal_ffi.FfiUpdateInfo
 import uniffi.journal_ffi.JournalCore
 import java.io.File
 import java.time.YearMonth
 
+sealed interface ExportScope {
+    data object All : ExportScope
+    data object Selected : ExportScope
+    data class Notebook(val name: String) : ExportScope
+    data class Tag(val name: String) : ExportScope
+}
+
+enum class ExportFormat(val ext: String, val mime: String, val label: String) {
+    PDF("pdf", "application/pdf", "PDF (Lora)"),
+    MARKDOWN("md", "text/markdown", "Markdown (.md)"),
+    JSON("json", "application/json", "JSON (.json)"),
+}
+
 data class JournalUiState(
     val entries: List<FfiEntry> = emptyList(),
+    val totalEntryCount: Int = 0,
+    val defaultNotebookCount: Int = 0,
     val allEntriesDates: Set<String> = emptySet(),
     val tags: List<FfiTagCount> = emptyList(),
     val notebooks: List<FfiNotebookCount> = emptyList(),
     val peers: List<FfiPeer> = emptyList(),
+    val lastSyncTime: String? = null,
     val searchQuery: String = "",
     val selectedTag: String? = null,
     val selectedNotebook: String? = null,
+    val selectionMode: Boolean = false,
+    val selectedIds: Set<String> = emptySet(),
     val calendarOpen: Boolean = false,
     val calYearMonth: YearMonth = YearMonth.now(),
     val selectedDayYmd: String? = null,
@@ -41,7 +64,7 @@ data class JournalUiState(
     val isPreview: Boolean = false,
     val isDirty: Boolean = false,
     val draftTitle: String = "",
-    val draftContent: String = "",
+    val draftContent: TextFieldValue = TextFieldValue(""),
     val draftDateYmd: String = "",
     val draftTimeHms: String = "",
     val draftDateIso: String = "",
@@ -51,6 +74,14 @@ data class JournalUiState(
     val reminderEnabled: Boolean = false,
     val syncSheetOpen: Boolean = false,
     val settingsSheetOpen: Boolean = false,
+    val exportSheetOpen: Boolean = false,
+    val exportScope: ExportScope = ExportScope.All,
+    val exportFormat: ExportFormat = ExportFormat.PDF,
+    val importSheetOpen: Boolean = false,
+    val importFilename: String? = null,
+    val importPreview: FfiImportPreview? = null,
+    val importTargetNotebook: String = "",
+    val importExtraTag: String = "",
     val busy: Boolean = false,
     val syncBannerMessage: String? = null,
     val syncBannerIsError: Boolean = false,
@@ -77,6 +108,9 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
     private val dbFile = File(application.filesDir, "journal.db")
     private val core: JournalCore = JournalCore.open(dbFile.absolutePath)
     private var autoSaveJob: Job? = null
+    private var autoSyncJob: Job? = null
+    private var serverPollJob: Job? = null
+    private var stagedImportBytes: ByteArray? = null
 
     private val _uiState = MutableStateFlow(
         JournalUiState(
@@ -97,6 +131,92 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
         return if (model.isNotEmpty()) "Journal ($model)" else "Journal Android"
     }
 
+    /**
+     * Called when Activity enters foreground: starts lightweight LAN listener so open Desktop
+     * clients can push edits live, and triggers a fast silent sync with reachable peers.
+     */
+    fun onAppForeground() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val hasPeers = runCatching { core.hasPairedPeers() }.getOrDefault(false)
+            AutoSyncScheduler.sync(getApplication(), hasPeers)
+            if (!hasPeers) return@launch
+            runCatching { core.startForegroundSyncServer(deviceName()) }
+            startServerEventPolling()
+            runSilentSyncInternal()
+        }
+    }
+
+    /**
+     * Called when Activity leaves foreground: stops LAN listener immediately to save battery.
+     */
+    fun onAppBackground() {
+        serverPollJob?.cancel()
+        serverPollJob = null
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { core.stopForegroundSyncServer() }
+        }
+    }
+
+    private fun startServerEventPolling() {
+        serverPollJob?.cancel()
+        serverPollJob = viewModelScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(1500L)
+                val lang = _uiState.value.language.code
+                val events = runCatching { core.drainSyncServerEvents(lang) }.getOrDefault(emptyList())
+                if (events.isNotEmpty()) {
+                    handleSyncReports(events, showNoChangeToast = false)
+                }
+            }
+        }
+    }
+
+    private fun scheduleAutoSync() {
+        if (_uiState.value.peers.isEmpty()) return
+        autoSyncJob?.cancel()
+        autoSyncJob = viewModelScope.launch {
+            delay(3000L)
+            withContext(Dispatchers.IO) { runSilentSyncInternal() }
+        }
+    }
+
+    private suspend fun runSilentSyncInternal() {
+        if (_uiState.value.busy) return
+        val lang = _uiState.value.language.code
+        val reports = runCatching { core.syncAllPeersSilent(lang) }.getOrDefault(emptyList())
+        if (reports.isNotEmpty()) {
+            handleSyncReports(reports, showNoChangeToast = false)
+        }
+    }
+
+    private fun handleSyncReports(reports: List<FfiSyncReport>, showNoChangeToast: Boolean) {
+        val lang = _uiState.value.language
+        var added = 0u
+        var updated = 0u
+        var deleted = 0u
+        var remoteChanges = 0u
+        var lastTime = ""
+        var peerLabel = ""
+        for (r in reports) {
+            added += r.localAdded
+            updated += r.localUpdated
+            deleted += r.localDeleted
+            remoteChanges += r.remoteAdded + r.remoteUpdated + r.remoteDeleted
+            lastTime = r.syncedAtTime
+            peerLabel = r.peerName
+        }
+        val total = added + updated + deleted + remoteChanges
+        if (lastTime.isNotEmpty()) {
+            _uiState.update { it.copy(lastSyncTime = lastTime) }
+        }
+        if (total > 0u) {
+            postStatus("${Strings.syncedAt(lastTime, lang)}: $peerLabel (+$added, ~$updated, -$deleted)")
+            refreshAll()
+        } else if (showNoChangeToast && lastTime.isNotEmpty()) {
+            postStatus("${Strings.syncedAt(lastTime, lang)} ($peerLabel)")
+        }
+    }
+
     fun refreshAll() {
         viewModelScope.launch {
             val state = _uiState.value
@@ -106,21 +226,21 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
             val nb = state.selectedNotebook
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
-                    val allDates = core.listEntries(lang).map { it.dateYmd }.toSet()
+                    val allEntries = core.listEntries(lang)
+                    val allDates = allEntries.map { it.dateYmd }.toSet()
+                    val totalCount = allEntries.size
+                    val defaultNbCount = allEntries.count { it.notebook.isBlank() }
                     val notebooks = core.allNotebooks()
-                    val effectiveNb = if (nb != null && nb.isNotEmpty() && notebooks.none { it.name == nb }) {
-                        null
-                    } else {
-                        nb
-                    }
+                    val effectiveNb =
+                        if (nb != null && nb.isNotEmpty() && notebooks.none { it.name == nb }) null else nb
                     val visible = if (q.isBlank() && tag == null && effectiveNb == null) {
-                        core.listEntries(lang)
+                        allEntries
                     } else {
                         core.searchEntries(q, tag, effectiveNb, lang)
                     }
                     val tags = core.allTags()
                     val peers = core.listPeers(lang)
-                    listOf(visible, allDates, tags, notebooks, peers, effectiveNb)
+                    listOf(visible, allDates, tags, notebooks, peers, effectiveNb, totalCount, defaultNbCount)
                 }
             }
             loaded.onSuccess { res ->
@@ -135,13 +255,19 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                 @Suppress("UNCHECKED_CAST")
                 val peers = res[4] as List<FfiPeer>
                 val effectiveNb = res[5] as String?
+                val totalCount = res[6] as Int
+                val defaultNbCount = res[7] as Int
+                val latestTime = peers.mapNotNull { it.lastSyncedTime }.maxOrNull()
                 _uiState.update {
                     it.copy(
                         entries = entries,
+                        totalEntryCount = totalCount,
+                        defaultNotebookCount = defaultNbCount,
                         allEntriesDates = allDates,
                         tags = tags,
                         notebooks = notebooks,
                         peers = peers,
+                        lastSyncTime = latestTime ?: it.lastSyncTime,
                         selectedNotebook = effectiveNb,
                     )
                 }
@@ -167,6 +293,83 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
     fun selectNotebookFilter(notebook: String?) {
         _uiState.update { it.copy(selectedNotebook = notebook) }
         refreshAll()
+    }
+
+    // --- Multi-select & batch operations (v4 #9) ---
+
+    fun toggleSelectionMode() {
+        _uiState.update { state ->
+            val next = !state.selectionMode
+            state.copy(selectionMode = next, selectedIds = if (next) state.selectedIds else emptySet())
+        }
+    }
+
+    fun startSelectionWith(entryId: String) {
+        _uiState.update { state ->
+            state.copy(selectionMode = true, selectedIds = state.selectedIds + entryId)
+        }
+    }
+
+    fun toggleSelectEntry(entryId: String) {
+        _uiState.update { state ->
+            val next = if (state.selectedIds.contains(entryId)) {
+                state.selectedIds - entryId
+            } else {
+                state.selectedIds + entryId
+            }
+            state.copy(selectedIds = next, selectionMode = if (next.isEmpty()) false else state.selectionMode)
+        }
+    }
+
+    fun selectAllFiltered() {
+        _uiState.update { state ->
+            state.copy(selectionMode = true, selectedIds = state.visibleEntries.map { it.id }.toSet())
+        }
+    }
+
+    fun clearSelection() {
+        _uiState.update { it.copy(selectionMode = false, selectedIds = emptySet()) }
+    }
+
+    fun batchMoveNotebook(notebook: String) {
+        val ids = _uiState.value.selectedIds.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { core.batchSetNotebook(ids, notebook) } }
+            res.onSuccess {
+                clearSelection()
+                refreshAll()
+                scheduleAutoSync()
+            }.onFailure { postStatus(it.message ?: "Move failed") }
+        }
+    }
+
+    fun batchPinSelected() {
+        val state = _uiState.value
+        val ids = state.selectedIds.toList()
+        if (ids.isEmpty()) return
+        val allPinned = ids.all { id -> state.entries.firstOrNull { it.id == id }?.isPinned == true }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { core.batchSetPinned(ids, !allPinned) } }
+            res.onSuccess {
+                clearSelection()
+                refreshAll()
+                scheduleAutoSync()
+            }.onFailure { postStatus(it.message ?: "Pin update failed") }
+        }
+    }
+
+    fun batchDeleteSelected() {
+        val ids = _uiState.value.selectedIds.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { core.batchDeleteEntries(ids) } }
+            res.onSuccess {
+                clearSelection()
+                refreshAll()
+                scheduleAutoSync()
+            }.onFailure { postStatus(it.message ?: "Batch delete failed") }
+        }
     }
 
     fun toggleCalendar() {
@@ -197,7 +400,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                 isPreview = false,
                 isDirty = false,
                 draftTitle = entry.title,
-                draftContent = entry.content,
+                draftContent = TextFieldValue(entry.content, TextRange(entry.content.length)),
                 draftDateYmd = entry.dateYmd,
                 draftTimeHms = entry.timeHms,
                 draftDateIso = entry.dateIso,
@@ -240,7 +443,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                         isPreview = false,
                         isDirty = false,
                         draftTitle = "",
-                        draftContent = "",
+                        draftContent = TextFieldValue(""),
                         draftDateYmd = created.dateYmd,
                         draftTimeHms = created.timeHms,
                         draftDateIso = created.dateIso,
@@ -261,7 +464,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                 isPreview = false,
                 isDirty = false,
                 draftTitle = active.title,
-                draftContent = active.content,
+                draftContent = TextFieldValue(active.content, TextRange(active.content.length)),
                 draftDateYmd = active.dateYmd,
                 draftTimeHms = active.timeHms,
                 draftDateIso = active.dateIso,
@@ -281,16 +484,24 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
             val res = withContext(Dispatchers.IO) {
                 runCatching { core.setEntryPinned(active.id, nextPin) }
             }
-            res.onSuccess { refreshAll() }
-                .onFailure { postStatus(it.message ?: "Failed to update pin") }
+            res.onSuccess {
+                refreshAll()
+                scheduleAutoSync()
+            }.onFailure { postStatus(it.message ?: "Failed to update pin") }
         }
+    }
+
+    suspend fun formatActiveEntryForClipboard(): String? = withContext(Dispatchers.IO) {
+        val state = _uiState.value
+        val id = state.selectedEntryId ?: return@withContext null
+        runCatching { core.formatEntryClipboard(id, state.language.code) }.getOrNull()
     }
 
     fun cancelEdit() {
         autoSaveJob?.cancel()
         val active = _uiState.value.activeEntry
         if (active != null && active.title.isBlank() && active.content.isBlank()
-            && _uiState.value.draftTitle.isBlank() && _uiState.value.draftContent.isBlank()
+            && _uiState.value.draftTitle.isBlank() && _uiState.value.draftContent.text.isBlank()
         ) {
             deleteEntry(active.id)
         } else {
@@ -303,9 +514,12 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
         scheduleAutoSave()
     }
 
-    fun updateDraftContent(content: String) {
-        _uiState.update { it.copy(draftContent = content, isDirty = true) }
-        scheduleAutoSave()
+    fun updateDraftContent(value: TextFieldValue) {
+        _uiState.update { state ->
+            val changed = value.text != state.draftContent.text
+            state.copy(draftContent = value, isDirty = state.isDirty || changed)
+        }
+        if (_uiState.value.isDirty) scheduleAutoSave()
     }
 
     fun updateDraftDateYmd(ymd: String) {
@@ -323,10 +537,26 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
         scheduleAutoSave()
     }
 
-    fun insertMarkdownSnippet(snippet: String) {
+    /**
+     * Wraps or toggles Markdown syntax around the current `TextFieldValue.selection` using
+     * the shared Unicode/UTF-16-safe Rust helper in `journal-core` (never overwrites selected text!).
+     */
+    fun applyMarkdownFormat(formatCode: String) {
         _uiState.update { state ->
-            val prefix = if (state.draftContent.isEmpty() || state.draftContent.endsWith("\n")) "" else "\n"
-            state.copy(draftContent = state.draftContent + prefix + snippet, isDirty = true)
+            val cur = state.draftContent
+            val wrapped = core.applyMarkdownWrap(
+                cur.text,
+                cur.selection.min.coerceAtLeast(0).toUInt(),
+                cur.selection.max.coerceAtLeast(0).toUInt(),
+                formatCode,
+            )
+            state.copy(
+                draftContent = TextFieldValue(
+                    text = wrapped.text,
+                    selection = TextRange(wrapped.selStart.toInt(), wrapped.selEnd.toInt()),
+                ),
+                isDirty = true,
+            )
         }
         scheduleAutoSave()
     }
@@ -335,12 +565,17 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
         val cleaned = spoken.trim()
         if (cleaned.isEmpty()) return
         _uiState.update { state ->
+            val curText = state.draftContent.text
             val sep = when {
-                state.draftContent.isEmpty() -> ""
-                state.draftContent.endsWith("\n") || state.draftContent.endsWith(" ") -> ""
+                curText.isEmpty() -> ""
+                curText.endsWith("\n") || curText.endsWith(" ") -> ""
                 else -> " "
             }
-            state.copy(draftContent = state.draftContent + sep + cleaned, isDirty = true)
+            val next = curText + sep + cleaned
+            state.copy(
+                draftContent = TextFieldValue(next, TextRange(next.length)),
+                isDirty = true,
+            )
         }
         scheduleAutoSave()
     }
@@ -372,7 +607,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                     id,
                     state.draftTitle,
                     composedDate,
-                    state.draftContent,
+                    state.draftContent.text,
                     state.draftNotebook,
                 )
             }
@@ -387,6 +622,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             refreshAll()
+            scheduleAutoSync()
         }.onFailure { postStatus(it.message ?: "Save failed") }
     }
 
@@ -409,9 +645,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
     fun deleteEntry(id: String) {
         autoSaveJob?.cancel()
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                runCatching { core.deleteEntry(id) }
-            }
+            val res = withContext(Dispatchers.IO) { runCatching { core.deleteEntry(id) } }
             res.onSuccess {
                 _uiState.update {
                     it.copy(
@@ -422,6 +656,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 refreshAll()
+                scheduleAutoSync()
             }.onFailure { postStatus(it.message ?: "Delete failed") }
         }
     }
@@ -457,6 +692,173 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(settingsSheetOpen = open) }
     }
 
+    // --- Unified Export & Import Preview Sheets (v4 #7, #10, #11, #12) ---
+
+    fun openExportSheet(overrideScope: ExportScope? = null) {
+        _uiState.update { state ->
+            val scope = overrideScope ?: when {
+                state.selectedIds.isNotEmpty() -> ExportScope.Selected
+                state.selectedTag != null -> ExportScope.Tag(state.selectedTag)
+                state.selectedNotebook != null -> ExportScope.Notebook(state.selectedNotebook)
+                else -> ExportScope.All
+            }
+            state.copy(settingsSheetOpen = false, exportSheetOpen = true, exportScope = scope)
+        }
+    }
+
+    fun closeExportSheet() {
+        _uiState.update { it.copy(exportSheetOpen = false) }
+    }
+
+    fun setExportScope(scope: ExportScope) {
+        _uiState.update { it.copy(exportScope = scope) }
+    }
+
+    fun setExportFormat(format: ExportFormat) {
+        _uiState.update { it.copy(exportFormat = format) }
+    }
+
+    fun resolvedExportCount(): Int {
+        val s = _uiState.value
+        return when (val scope = s.exportScope) {
+            ExportScope.All -> s.totalEntryCount
+            ExportScope.Selected -> s.selectedIds.size
+            is ExportScope.Notebook -> if (scope.name.isEmpty()) {
+                s.defaultNotebookCount
+            } else {
+                s.notebooks.firstOrNull { it.name == scope.name }?.count?.toInt() ?: 0
+            }
+            is ExportScope.Tag -> s.tags.firstOrNull { it.tag == scope.name }?.count?.toInt() ?: 0
+        }
+    }
+
+    fun suggestedExportFilename(): String {
+        val s = _uiState.value
+        val label = when (val scope = s.exportScope) {
+            ExportScope.All -> "journal"
+            ExportScope.Selected -> "selected"
+            is ExportScope.Notebook -> scope.name.ifBlank { Strings.defaultNotebook(s.language) }
+            is ExportScope.Tag -> scope.name
+        }
+        return core.suggestedExportFilename(label, s.exportFormat.ext)
+    }
+
+    suspend fun buildScopedExportText(): Result<String> = withContext(Dispatchers.IO) {
+        val s = _uiState.value
+        val (ids, nb, tag) = exportFilterTriple(s)
+        runCatching {
+            when (s.exportFormat) {
+                ExportFormat.JSON -> core.exportEntriesJson(ids, nb, tag)
+                ExportFormat.MARKDOWN -> core.exportEntriesMarkdown(ids, nb, tag)
+                ExportFormat.PDF -> ""
+            }
+        }
+    }
+
+    suspend fun buildScopedPdfBytes(context: Context): Result<ByteArray> = withContext(Dispatchers.IO) {
+        val s = _uiState.value
+        val (ids, nb, tag) = exportFilterTriple(s)
+        val coverTitle = when (val scope = s.exportScope) {
+            ExportScope.All -> Strings.appTitle(s.language)
+            ExportScope.Selected -> Strings.appTitle(s.language)
+            is ExportScope.Notebook -> scope.name.ifBlank { Strings.defaultNotebook(s.language) }
+            is ExportScope.Tag -> "#${scope.name}"
+        }
+        runCatching {
+            val regular = context.resources.openRawResource(R.font.lora_regular).use { it.readBytes() }
+            val bold = context.resources.openRawResource(R.font.lora_bold).use { it.readBytes() }
+            val italic = context.resources.openRawResource(R.font.lora_italic).use { it.readBytes() }
+            val boldItalic = context.resources.openRawResource(R.font.lora_bold_italic).use { it.readBytes() }
+            core.exportEntriesPdfBytes(
+                coverTitle,
+                s.language.code,
+                ids,
+                nb,
+                tag,
+                regular,
+                bold,
+                italic,
+                boldItalic,
+            )
+        }
+    }
+
+    private fun exportFilterTriple(s: JournalUiState): Triple<List<String>?, String?, String?> =
+        when (val scope = s.exportScope) {
+            ExportScope.All -> Triple(null, null, null)
+            ExportScope.Selected -> Triple(s.selectedIds.toList(), null, null)
+            is ExportScope.Notebook -> Triple(null, scope.name, null)
+            is ExportScope.Tag -> Triple(null, null, scope.name)
+        }
+
+    fun openImportSheet() {
+        _uiState.update { it.copy(settingsSheetOpen = false, importSheetOpen = true) }
+    }
+
+    fun closeImportSheet() {
+        stagedImportBytes = null
+        _uiState.update {
+            it.copy(
+                importSheetOpen = false,
+                importFilename = null,
+                importPreview = null,
+                importTargetNotebook = "",
+                importExtraTag = "",
+            )
+        }
+    }
+
+    fun setImportTargetNotebook(nb: String) {
+        _uiState.update { it.copy(importTargetNotebook = nb) }
+    }
+
+    fun setImportExtraTag(tag: String) {
+        _uiState.update { it.copy(importExtraTag = tag) }
+    }
+
+    fun stageImportFile(filename: String, bytes: ByteArray) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { core.previewImportBytes(filename, bytes) }
+            }
+            res.onSuccess { preview ->
+                stagedImportBytes = bytes
+                _uiState.update {
+                    it.copy(
+                        importSheetOpen = true,
+                        importFilename = filename,
+                        importPreview = preview,
+                    )
+                }
+            }.onFailure { err ->
+                postStatus(err.message ?: "Import parse failed")
+            }
+        }
+    }
+
+    fun confirmStagedImport() {
+        val filename = _uiState.value.importFilename ?: return
+        val bytes = stagedImportBytes ?: return
+        val targetNb = _uiState.value.importTargetNotebook.trim().ifEmpty { null }
+        val extraTag = _uiState.value.importExtraTag.trim().ifEmpty { null }
+        closeImportSheet()
+
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { core.importAutoBytesWithOptions(filename, bytes, targetNb, extraTag) }
+            }
+            res.onSuccess { stats ->
+                postStatus("+${stats.added} (${stats.skippedDuplicates} skipped)")
+                refreshAll()
+                scheduleAutoSync()
+            }.onFailure { err ->
+                postStatus(err.message ?: "Import failed")
+            }
+        }
+    }
+
+    // --- LAN Pairing & Manual Sync ---
+
     fun pairWithQrUri(qrUri: String) {
         val trimmed = qrUri.trim()
         if (trimmed.isEmpty()) return
@@ -469,50 +871,52 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val peer = core.pairWithQr(deviceName(), trimmed, lang)
-                    val report = core.syncPeer(peer.peerId)
+                    val report = core.syncPeer(peer.peerId, lang)
+                    AutoSyncScheduler.sync(getApplication(), true)
+                    runCatching { core.startForegroundSyncServer(deviceName()) }
                     Pair(peer, report)
                 }
             }
             res.onSuccess { (peer, report) ->
                 val conflictSuffix = if (report.localConflicts > 0u) " (!${report.localConflicts})" else ""
-                val summary = "${peer.deviceName}: +${report.localAdded}, ~${report.localUpdated}, -${report.localDeleted}$conflictSuffix"
+                val summary = "${peer.deviceName} · ${report.syncedAtTime}: +${report.localAdded}, ~${report.localUpdated}, -${report.localDeleted}$conflictSuffix"
                 _uiState.update {
                     it.copy(
                         busy = false,
+                        lastSyncTime = report.syncedAtTime,
                         syncBannerMessage = summary,
                         syncBannerIsError = false,
                         statusMessage = summary,
                     )
                 }
+                startServerEventPolling()
                 refreshAll()
             }.onFailure { err ->
                 val msg = err.message ?: "Pairing failed"
                 _uiState.update {
-                    it.copy(
-                        busy = false,
-                        syncBannerMessage = msg,
-                        syncBannerIsError = true,
-                    )
+                    it.copy(busy = false, syncBannerMessage = msg, syncBannerIsError = true)
                 }
             }
         }
     }
 
     fun syncWithPeer(peerId: String) {
+        val lang = _uiState.value.language.code
         _uiState.update {
             it.copy(busy = true, syncBannerMessage = null, syncBannerIsError = false)
         }
 
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
-                runCatching { core.syncPeer(peerId) }
+                runCatching { core.syncPeer(peerId, lang) }
             }
             res.onSuccess { report ->
                 val conflictSuffix = if (report.localConflicts > 0u) " (!${report.localConflicts})" else ""
-                val summary = "${report.peerName}: +${report.localAdded}, ~${report.localUpdated}, -${report.localDeleted}$conflictSuffix"
+                val summary = "${report.peerName} · ${report.syncedAtTime}: +${report.localAdded}, ~${report.localUpdated}, -${report.localDeleted}$conflictSuffix"
                 _uiState.update {
                     it.copy(
                         busy = false,
+                        lastSyncTime = report.syncedAtTime,
                         syncBannerMessage = summary,
                         syncBannerIsError = false,
                         statusMessage = summary,
@@ -522,11 +926,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
             }.onFailure { err ->
                 val msg = err.message ?: "Sync failed"
                 _uiState.update {
-                    it.copy(
-                        busy = false,
-                        syncBannerMessage = msg,
-                        syncBannerIsError = true,
-                    )
+                    it.copy(busy = false, syncBannerMessage = msg, syncBannerIsError = true)
                 }
             }
         }
@@ -535,52 +935,19 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
     fun unpairPeer(peerId: String) {
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
-                runCatching { core.unpairPeer(peerId) }
+                runCatching {
+                    core.unpairPeer(peerId)
+                    val stillPaired = core.hasPairedPeers()
+                    AutoSyncScheduler.sync(getApplication(), stillPaired)
+                    if (!stillPaired) core.stopForegroundSyncServer()
+                }
             }
             res.onSuccess { refreshAll() }
                 .onFailure { err -> postStatus(err.message ?: "Unpair failed") }
         }
     }
 
-    suspend fun buildExportPayload(isJson: Boolean): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (isJson) core.exportJson() else core.exportMarkdown()
-        }
-    }
-
-    suspend fun buildPdfExportBytes(context: Context): Result<ByteArray> = withContext(Dispatchers.IO) {
-        runCatching {
-            val lang = _uiState.value.language
-            val regular = context.resources.openRawResource(R.font.lora_regular).use { it.readBytes() }
-            val bold = context.resources.openRawResource(R.font.lora_bold).use { it.readBytes() }
-            val italic = context.resources.openRawResource(R.font.lora_italic).use { it.readBytes() }
-            val boldItalic = context.resources.openRawResource(R.font.lora_bold_italic).use { it.readBytes() }
-            core.exportPdfBytes(
-                Strings.appTitle(lang),
-                lang.code,
-                regular,
-                bold,
-                italic,
-                boldItalic,
-            )
-        }
-    }
-
-    fun importAutoBackup(filename: String, bytes: ByteArray) {
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                runCatching { core.importAutoBytes(filename, bytes) }
-            }
-            res.onSuccess { stats ->
-                _uiState.update {
-                    it.copy(statusMessage = "+${stats.added} (${stats.skippedDuplicates} skipped)")
-                }
-                refreshAll()
-            }.onFailure { err ->
-                postStatus(err.message ?: "Import failed")
-            }
-        }
-    }
+    // --- Auto-Updates ---
 
     fun checkForUpdates(manual: Boolean) {
         val currentVersion = BuildConfig.VERSION_NAME
@@ -667,6 +1034,9 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         autoSaveJob?.cancel()
+        autoSyncJob?.cancel()
+        serverPollJob?.cancel()
+        core.stopForegroundSyncServer()
         core.close()
         super.onCleared()
     }

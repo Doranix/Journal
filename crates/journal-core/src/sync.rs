@@ -47,6 +47,7 @@ pub enum SyncServerEvent {
     Synced {
         peer_name: String,
         stats: SyncApplyStats,
+        synced_at: Date,
     },
 }
 
@@ -55,6 +56,7 @@ pub struct SyncSessionReport {
     pub peer_name: String,
     pub local_applied: SyncApplyStats,
     pub remote_applied: SyncApplyStats,
+    pub synced_at: Date,
 }
 
 #[derive(Debug, Clone)]
@@ -406,6 +408,80 @@ fn start_mdns_advertisement(
     } else {
         let _ = daemon.shutdown();
         None
+    }
+}
+
+/// Background mDNS watcher that queues `(peer_id, ip:port)` whenever another Journal device
+/// appears on the local network — allowing automatic sync without polling.
+pub struct MdnsPeerWatcher {
+    discovered: Arc<Mutex<Vec<(Uuid, String)>>>,
+    daemon: Mutex<Option<mdns_sd::ServiceDaemon>>,
+}
+
+impl MdnsPeerWatcher {
+    pub fn start(local_device_id: Uuid) -> Option<Self> {
+        let daemon = mdns_sd::ServiceDaemon::new().ok()?;
+        let receiver = daemon.browse(MDNS_SERVICE_TYPE).ok()?;
+        let discovered: Arc<Mutex<Vec<(Uuid, String)>>> = Arc::new(Mutex::new(Vec::new()));
+        let queue = Arc::clone(&discovered);
+
+        std::thread::Builder::new()
+            .name("journal-mdns-watch".to_string())
+            .spawn(move || {
+                while let Ok(event) = receiver.recv() {
+                    if let mdns_sd::ServiceEvent::ServiceResolved(info) = event {
+                        let Some(id_str) = info.get_property_val_str("id") else {
+                            continue;
+                        };
+                        let Ok(peer_id) = Uuid::parse_str(id_str) else {
+                            continue;
+                        };
+                        if peer_id == local_device_id {
+                            continue;
+                        }
+                        if let Some(ip) = info
+                            .get_addresses_v4()
+                            .into_iter()
+                            .find(|a| !a.is_loopback() && !a.is_unspecified())
+                        {
+                            let ep = format!("{ip}:{}", info.get_port());
+                            if let Ok(mut g) = queue.lock() {
+                                if !g.iter().any(|(pid, _)| *pid == peer_id) {
+                                    g.push((peer_id, ep));
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            .ok()?;
+
+        Some(Self {
+            discovered,
+            daemon: Mutex::new(Some(daemon)),
+        })
+    }
+
+    pub fn drain_discovered(&self) -> Vec<(Uuid, String)> {
+        if let Ok(mut g) = self.discovered.lock() {
+            std::mem::take(&mut *g)
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn stop(&self) {
+        if let Ok(mut g) = self.daemon.lock() {
+            if let Some(d) = g.take() {
+                let _ = d.shutdown();
+            }
+        }
+    }
+}
+
+impl Drop for MdnsPeerWatcher {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -860,6 +936,7 @@ async fn handle_connection(
                     ev.push(SyncServerEvent::Synced {
                         peer_name: peer.device_name,
                         stats: applied_on_server,
+                        synced_at: server_now,
                     });
                 }
             }
@@ -957,55 +1034,90 @@ pub async fn sync_with_peer(
     storage: &SqliteStorage,
     peer: &SyncPeer,
 ) -> Result<SyncSessionReport, String> {
-    let endpoint = peer
+    sync_with_peer_timeout(storage, peer, CONNECT_TIMEOUT, true).await
+}
+
+/// Configurable-timeout variant used by silent background auto-sync (short timeout so offline
+/// peers fail fast without blocking the UI).
+pub async fn sync_with_peer_timeout(
+    storage: &SqliteStorage,
+    peer: &SyncPeer,
+    connect_timeout: Duration,
+    allow_mdns: bool,
+) -> Result<SyncSessionReport, String> {
+    let saved_ep = peer
         .last_endpoint
         .as_deref()
         .filter(|ep| ep.contains(':'))
-        .ok_or_else(|| {
-            format!(
-                "No host address (IP:port) saved for '{}'. Pair or trigger sync from that device.",
-                peer.device_name
-            )
-        })?;
+        .map(str::to_string);
 
     let shared_key = decode_key_32(&peer.shared_key_hex)?;
     let local_id = storage.device_id()?;
 
-    let mut active_endpoint = endpoint.to_string();
-    let mut stream = match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&active_endpoint)).await {
-        Ok(Ok(s)) => s,
-        first_err => {
-            // Best-effort mDNS fallback if the host PC's LAN IP changed via DHCP
-            let pid = peer.peer_id;
-            let discovered = tokio::task::spawn_blocking(move || {
-                discover_peer_endpoint_mdns(pid, Duration::from_millis(2200))
-            })
+    let mut active_endpoint = if let Some(ep) = saved_ep {
+        ep
+    } else if allow_mdns {
+        let pid = peer.peer_id;
+        let mdns_timeout = connect_timeout.min(Duration::from_millis(1800));
+        tokio::task::spawn_blocking(move || discover_peer_endpoint_mdns(pid, mdns_timeout))
             .await
             .ok()
-            .flatten();
-
-            if let Some(fresh_ep) = discovered.filter(|ep| ep != &active_endpoint) {
-                active_endpoint = fresh_ep;
-                tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&active_endpoint))
-                    .await
-                    .map_err(|_| format!("Connection to {active_endpoint} timed out"))?
-                    .map_err(|e| {
-                        format!("Could not reach {} at {active_endpoint}: {e}", peer.device_name)
-                    })?
-            } else {
-                return match first_err {
-                    Err(_) => Err(format!(
-                        "Connection to {active_endpoint} timed out (check Wi-Fi and firewall port 48721)"
-                    )),
-                    Ok(Err(e)) => Err(format!(
-                        "Could not reach {} at {active_endpoint}: {e}",
-                        peer.device_name
-                    )),
-                    Ok(Ok(_)) => unreachable!(),
-                };
-            }
-        }
+            .flatten()
+            .ok_or_else(|| {
+                format!(
+                    "No host address (IP:port) saved for '{}'. Pair or trigger sync from that device.",
+                    peer.device_name
+                )
+            })?
+    } else {
+        return Err(format!(
+            "No host address (IP:port) saved for '{}'.",
+            peer.device_name
+        ));
     };
+
+    let mut stream =
+        match tokio::time::timeout(connect_timeout, TcpStream::connect(&active_endpoint)).await {
+            Ok(Ok(s)) => s,
+            first_err => {
+                let discovered = if allow_mdns {
+                    let pid = peer.peer_id;
+                    let mdns_timeout = connect_timeout.min(Duration::from_millis(2000));
+                    tokio::task::spawn_blocking(move || {
+                        discover_peer_endpoint_mdns(pid, mdns_timeout)
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                } else {
+                    None
+                };
+
+                if let Some(fresh_ep) = discovered.filter(|ep| ep != &active_endpoint) {
+                    active_endpoint = fresh_ep;
+                    tokio::time::timeout(connect_timeout, TcpStream::connect(&active_endpoint))
+                        .await
+                        .map_err(|_| format!("Connection to {active_endpoint} timed out"))?
+                        .map_err(|e| {
+                            format!(
+                                "Could not reach {} at {active_endpoint}: {e}",
+                                peer.device_name
+                            )
+                        })?
+                } else {
+                    return match first_err {
+                        Err(_) => Err(format!(
+                            "Connection to {active_endpoint} timed out (check Wi-Fi and firewall port 48721)"
+                        )),
+                        Ok(Err(e)) => Err(format!(
+                            "Could not reach {} at {active_endpoint}: {e}",
+                            peer.device_name
+                        )),
+                        Ok(Ok(_)) => unreachable!(),
+                    };
+                }
+            }
+        };
 
     let client_nonce: [u8; 12] = random_bytes();
     write_frame(
@@ -1073,11 +1185,30 @@ pub async fn sync_with_peer(
                 peer_name: peer.device_name.clone(),
                 local_applied,
                 remote_applied: reply.applied_on_server,
+                synced_at: now,
             })
         }
         WireFrame::Error { message } => Err(format!("Sync failed on remote host: {message}")),
         _ => Err("Unexpected reply frame during sync".to_string()),
     }
+}
+
+/// Silently attempts fast delta sync with every reachable paired peer (ignores offline peers).
+/// Used for automatic sync on open/save and headless `Journal --sync-now`.
+pub async fn sync_all_reachable_peers(
+    storage: &SqliteStorage,
+    connect_timeout: Duration,
+) -> Vec<SyncSessionReport> {
+    let Ok(peers) = storage.list_peers() else {
+        return Vec::new();
+    };
+    let mut reports = Vec::new();
+    for peer in peers {
+        if let Ok(rep) = sync_with_peer_timeout(storage, &peer, connect_timeout, true).await {
+            reports.push(rep);
+        }
+    }
+    reports
 }
 
 #[cfg(test)]

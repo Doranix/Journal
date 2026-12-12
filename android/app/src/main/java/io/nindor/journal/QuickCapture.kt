@@ -11,11 +11,15 @@ import android.os.Build
 import android.service.quicksettings.TileService
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import uniffi.journal_ffi.JournalCore
+import java.io.File
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
@@ -23,6 +27,7 @@ const val EXTRA_QUICK_ACTION = "journal_quick_action"
 const val QUICK_ACTION_NEW = "new_entry"
 const val QUICK_ACTION_DICTATE = "dictate"
 private const val REMINDER_WORK_NAME = "journal_gentle_reminder"
+private const val AUTO_SYNC_WORK_NAME = "journal_wifi_auto_sync"
 private const val REMINDER_CHANNEL_ID = "journal_reminder_channel"
 
 class JournalQuickWidget : AppWidgetProvider() {
@@ -149,6 +154,53 @@ object ReminderScheduler {
         wm.enqueueUniquePeriodicWork(
             REMINDER_WORK_NAME,
             ExistingPeriodicWorkPolicy.UPDATE,
+            req,
+        )
+    }
+}
+
+/**
+ * Battery-friendly Wi-Fi-only background sync worker (runs only when paired peers exist).
+ */
+class AutoSyncWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result {
+        val dbFile = File(applicationContext.filesDir, "journal.db")
+        if (!dbFile.exists()) return Result.success()
+        val prefs = applicationContext.getSharedPreferences("journal_prefs", Context.MODE_PRIVATE)
+        val lang = prefs.getString("language", "uk") ?: "uk"
+        runCatching {
+            val core = JournalCore.open(dbFile.absolutePath)
+            try {
+                if (core.hasPairedPeers()) {
+                    core.syncAllPeersSilent(lang)
+                }
+            } finally {
+                core.close()
+            }
+        }
+        return Result.success()
+    }
+}
+
+object AutoSyncScheduler {
+    fun sync(context: Context, hasPairedPeers: Boolean) {
+        val wm = WorkManager.getInstance(context)
+        if (!hasPairedPeers) {
+            wm.cancelUniqueWork(AUTO_SYNC_WORK_NAME)
+            return
+        }
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.UNMETERED)
+            .build()
+        val req = PeriodicWorkRequestBuilder<AutoSyncWorker>(30, TimeUnit.MINUTES)
+            .setConstraints(constraints)
+            .build()
+        wm.enqueueUniquePeriodicWork(
+            AUTO_SYNC_WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
             req,
         )
     }

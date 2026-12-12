@@ -3,6 +3,7 @@ pub mod entry;
 pub mod i18n;
 pub mod importers;
 pub mod journal;
+pub mod markdown;
 pub mod pdf;
 pub mod storage;
 pub mod sync;
