@@ -138,6 +138,8 @@ fn parse_lang(code: &str) -> Language {
     match code.trim().to_ascii_lowercase().as_str() {
         "en" => Language::En,
         "pl" => Language::Pl,
+        "ru" => Language::Ru,
+        "kk" => Language::Kk,
         _ => Language::Uk,
     }
 }

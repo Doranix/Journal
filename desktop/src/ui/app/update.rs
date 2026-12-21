@@ -651,6 +651,49 @@ impl AppState {
                 self.persist_config();
                 Task::none()
             }
+            Message::ToggleFormatBarAlwaysVisible(v) => {
+                self.config.format_bar_always_visible = v;
+                let target = if v { 1.0 } else { 0.0 };
+                self.format_bar_target = target;
+                self.format_bar_reveal = target;
+                self.persist_config();
+                Task::none()
+            }
+            Message::WindowResized(size) => {
+                self.window_size = size;
+                Task::none()
+            }
+            Message::CursorMoved(pos) => {
+                if self.is_editing && !self.is_preview && !self.config.format_bar_always_visible {
+                    let dx = (self.window_size.width - pos.x).max(0.0);
+                    let center_y = self.window_size.height * 0.56;
+                    let dy = ((pos.y - center_y).abs() - 150.0).max(0.0);
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let raw = if dist <= 64.0 {
+                        1.0
+                    } else {
+                        (1.0 - (dist - 64.0) / 145.0).clamp(0.0, 1.0)
+                    };
+                    // Smoothstep easing for tactile proximity response
+                    self.format_bar_target = raw * raw * (3.0 - 2.0 * raw);
+                }
+                Task::none()
+            }
+            Message::CursorLeft => {
+                if !self.config.format_bar_always_visible {
+                    self.format_bar_target = 0.0;
+                }
+                Task::none()
+            }
+            Message::FormatBarFrame => {
+                let diff = self.format_bar_target - self.format_bar_reveal;
+                if diff.abs() <= 0.005 {
+                    self.format_bar_reveal = self.format_bar_target;
+                } else {
+                    self.format_bar_reveal += diff * 0.24;
+                }
+                Task::none()
+            }
             Message::AutoSaveDelayDec => {
                 if self.config.auto_save_sec > 1 {
                     self.config.auto_save_sec -= 1;

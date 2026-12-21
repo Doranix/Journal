@@ -32,6 +32,8 @@ pub struct ExConfig {
     pub whisper_model: String,
     #[serde(default = "default_stt_language")]
     pub stt_language: String,
+    #[serde(default)]
+    pub format_bar_always_visible: bool,
     #[serde(skip)]
     pub config_path: String,
 }
@@ -45,6 +47,7 @@ impl Default for ExConfig {
             auto_save_sec: default_autosave_sec(),
             whisper_model: default_whisper_model(),
             stt_language: default_stt_language(),
+            format_bar_always_visible: false,
             config_path: resolve_config_path().to_string_lossy().into_owned(),
         }
     }

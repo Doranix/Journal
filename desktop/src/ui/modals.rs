@@ -311,6 +311,7 @@ pub struct SettingsViewProps<'a> {
     pub lang: Language,
     pub auto_save: bool,
     pub auto_save_delay_secs: u64,
+    pub format_bar_always_visible: bool,
     pub stt_model: &'a str,
     pub stt_language: &'a str,
     pub downloading_model: Option<&'a str>,
@@ -325,6 +326,7 @@ pub struct SettingsActions<Message> {
     pub on_select_mode: fn(SystemMode) -> Message,
     pub on_select_language: fn(Language) -> Message,
     pub on_toggle_autosave: fn(bool) -> Message,
+    pub on_toggle_format_bar_always_visible: fn(bool) -> Message,
     pub on_delay_dec: Message,
     pub on_delay_inc: Message,
     pub on_select_model: fn(ModelOption) -> Message,
@@ -679,6 +681,39 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
         .into()
     };
 
+    let pal_dyn = pal.clone();
+    let pal_alw = pal.clone();
+    let always_vis = props.format_bar_always_visible;
+    let format_bar_row = row![
+        text(I18n::LblFormatBarMode.tr(lang))
+            .size(13)
+            .font(FONT_LORA_SEMIBOLD)
+            .color(pal.txt_primary)
+            .width(Length::Fill),
+        button(text(I18n::OptFormatBarDynamic.tr(lang)).size(12).font(FONT_LORA_REGULAR))
+            .padding([6, 10])
+            .style(move |_t, s| {
+                if !always_vis {
+                    pal_dyn.primary_btn_style(s)
+                } else {
+                    pal_dyn.secondary_btn_style(s)
+                }
+            })
+            .on_press((actions.on_toggle_format_bar_always_visible)(false)),
+        button(text(I18n::OptFormatBarAlways.tr(lang)).size(12).font(FONT_LORA_REGULAR))
+            .padding([6, 10])
+            .style(move |_t, s| {
+                if always_vis {
+                    pal_alw.primary_btn_style(s)
+                } else {
+                    pal_alw.secondary_btn_style(s)
+                }
+            })
+            .on_press((actions.on_toggle_format_bar_always_visible)(true)),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
     let pal_scroll = pal.clone();
     let body = scrollable(
         column![
@@ -690,6 +725,7 @@ pub fn settings_modal<'a, Message: Clone + 'a>(
             lang_row,
             autosave_row,
             interval_row,
+            format_bar_row,
             rule::horizontal(1).style({
                 let p = pal.clone();
                 move |_| p.rule_style()

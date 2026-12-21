@@ -12,8 +12,8 @@ android {
         applicationId = "io.nindor.journal"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40000
-        versionName = "4.0.0"
+        versionCode = 40100
+        versionName = "4.1.0"
 
         vectorDrawables {
             useSupportLibrary = true

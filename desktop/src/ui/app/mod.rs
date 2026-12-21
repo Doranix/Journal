@@ -146,6 +146,9 @@ pub struct AppState {
     pub(super) update_status_note: Option<String>,
 
     pub(super) last_titlebar_click: Option<Instant>,
+    pub(super) window_size: Size,
+    pub(super) format_bar_reveal: f32,
+    pub(super) format_bar_target: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -232,6 +235,11 @@ pub enum Message {
     SelectTheme(SystemMode),
     SelectLanguage(Language),
     ToggleAutoSave(bool),
+    ToggleFormatBarAlwaysVisible(bool),
+    CursorMoved(iced::Point),
+    CursorLeft,
+    WindowResized(Size),
+    FormatBarFrame,
     AutoSaveDelayDec,
     AutoSaveDelayInc,
     SelectWhisperModel(ModelOption),
@@ -316,6 +324,11 @@ impl AppState {
             None
         };
 
+        let format_bar_reveal = if config.format_bar_always_visible {
+            1.0
+        } else {
+            0.0
+        };
         let mut state = Self {
             journal,
             config,
@@ -390,6 +403,9 @@ impl AppState {
             update_progress: None,
             update_status_note: None,
             last_titlebar_click: None,
+            window_size: Size::new(1180.0, 760.0),
+            format_bar_reveal,
+            format_bar_target: format_bar_reveal,
         };
 
         if let Some(id) = first_id {
@@ -445,6 +461,8 @@ impl AppState {
     }
 
     fn subscription(&self) -> Subscription<Message> {
+        let track_cursor =
+            self.is_editing && !self.is_preview && !self.config.format_bar_always_visible;
         let mut subs = vec![
             keyboard::listen().map(Message::KeyboardEvent),
             window::close_requests().map(Message::CloseRequested),
@@ -452,9 +470,25 @@ impl AppState {
                 iced::Event::Window(window::Event::FileDropped(path)) => {
                     Some(Message::FileDropped(path))
                 }
+                iced::Event::Window(window::Event::Resized(size)) => {
+                    Some(Message::WindowResized(size))
+                }
                 _ => None,
             }),
         ];
+
+        if track_cursor {
+            subs.push(iced::event::listen_with(|ev, _, _| match ev {
+                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                    Some(Message::CursorMoved(position))
+                }
+                iced::Event::Mouse(iced::mouse::Event::CursorLeft) => Some(Message::CursorLeft),
+                _ => None,
+            }));
+            if (self.format_bar_reveal - self.format_bar_target).abs() > 0.005 {
+                subs.push(window::frames().map(|_| Message::FormatBarFrame));
+            }
+        }
 
         if self.recording_handle.is_some()
             || self.downloading_model.is_some()
@@ -973,6 +1007,7 @@ impl AppState {
                     lang,
                     auto_save: self.config.autosave,
                     auto_save_delay_secs: self.config.auto_save_sec,
+                    format_bar_always_visible: self.config.format_bar_always_visible,
                     stt_model: &self.config.whisper_model,
                     stt_language: &self.config.stt_language,
                     downloading_model: self.downloading_model.as_deref(),
@@ -986,6 +1021,7 @@ impl AppState {
                     on_select_mode: Message::SelectTheme,
                     on_select_language: Message::SelectLanguage,
                     on_toggle_autosave: Message::ToggleAutoSave,
+                    on_toggle_format_bar_always_visible: Message::ToggleFormatBarAlwaysVisible,
                     on_delay_dec: Message::AutoSaveDelayDec,
                     on_delay_inc: Message::AutoSaveDelayInc,
                     on_select_model: Message::SelectWhisperModel,
@@ -1060,6 +1096,11 @@ impl AppState {
                 recording_dictation: self.recording_handle.is_some(),
                 recording_secs: self.recording_secs,
                 dictation_transcribing: self.dictation_transcribing,
+                format_bar_reveal: if self.config.format_bar_always_visible {
+                    1.0
+                } else {
+                    self.format_bar_reveal
+                },
             },
             EditorActions {
                 on_new_entry: Message::NewEntryClicked,

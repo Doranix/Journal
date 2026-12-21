@@ -86,6 +86,8 @@ pub struct EditorStateView<'a> {
     pub recording_dictation: bool,
     pub recording_secs: u32,
     pub dictation_transcribing: bool,
+    /// `0.0` = recessed into background, `1.0` = fully popped-out translucent capsule.
+    pub format_bar_reveal: f32,
 }
 
 pub struct EditorActions<Message> {
@@ -762,42 +764,21 @@ pub fn view_editor<'a, Message: Clone + 'a>(
             .style(move |_t, s| pal_scroll.scrollable_style(s))
             .into()
         } else {
-            let fmt_buttons: [(&'static str, MdFormat); 9] = [
-                ("H1", MdFormat::H1),
-                ("H2", MdFormat::H2),
-                ("B", MdFormat::Bold),
-                ("I", MdFormat::Italic),
-                (">", MdFormat::Quote),
-                ("</>", MdFormat::Code),
-                ("•", MdFormat::Bullet),
-                ("[ ]", MdFormat::Checkbox),
-                ("---", MdFormat::Rule),
-            ];
-            let mut md_bar = row![].spacing(5).align_y(Alignment::Center);
-            for (label, fmt) in fmt_buttons {
-                let pal_b = pal.clone();
-                md_bar = md_bar.push(
-                    button(text(label).size(12).font(FONT_LORA_SEMIBOLD))
-                        .padding([4, 9])
-                        .style(move |_t, s| pal_b.secondary_btn_style(s))
-                        .on_press((actions.on_md_format)(fmt)),
-                );
-            }
-
             let pal_ed = pal.clone();
-            let editor_widget = text_editor(state.editor_content)
+            text_editor(state.editor_content)
                 .placeholder(I18n::PlaceholderContent.tr(lang))
                 .on_action(actions.on_editor_action)
                 .font(FONT_LORA_REGULAR)
                 .size(17)
                 .line_height(text::LineHeight::Relative(EDITORIAL_LINE_HEIGHT))
-                .padding(16)
+                .padding(Padding {
+                    top: 16.0,
+                    right: 28.0,
+                    bottom: 16.0,
+                    left: 16.0,
+                })
                 .height(Length::Fill)
-                .style(move |_t, s| pal_ed.editor_style(s));
-
-            column![md_bar, editor_widget]
-                .spacing(10)
-                .height(Length::Fill)
+                .style(move |_t, s| pal_ed.editor_style(s))
                 .into()
         };
 
@@ -811,13 +792,164 @@ pub fn view_editor<'a, Message: Clone + 'a>(
         .max_width(EDITING_COLUMN_MAX_WIDTH)
         .height(Length::Fill);
 
-        content_col = content_col.push(
-            container(centered_edit)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill),
-        );
+        let base_editor = container(centered_edit)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill);
+
+        if !state.is_preview {
+            let bar_overlay = container(view_right_format_bar(
+                pal,
+                state.format_bar_reveal,
+                actions.on_md_format,
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Right)
+            .align_y(iced::alignment::Vertical::Center)
+            .padding(Padding {
+                top: 0.0,
+                right: 10.0,
+                bottom: 0.0,
+                left: 0.0,
+            });
+
+            content_col = content_col.push(
+                iced::widget::stack![base_editor, bar_overlay]
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            );
+        } else {
+            content_col = content_col.push(base_editor);
+        }
     }
 
     content_col.into()
+}
+
+/// Renders the right-edge Markdown formatting capsule:
+/// when `reveal <= 0.08`, it appears as a subtle recessed slot inlaid into the background;
+/// as `reveal` approaches `1.0`, it smoothly pops out into a translucent rounded pill.
+fn view_right_format_bar<'a, Message: Clone + 'a>(
+    pal: &'a ThemePalette,
+    reveal: f32,
+    on_md_format: fn(MdFormat) -> Message,
+) -> Element<'a, Message> {
+    let t = reveal.clamp(0.0, 1.0);
+    let pal_style = pal.clone();
+
+    if t <= 0.08 {
+        let dot_color = Color {
+            a: 0.45,
+            ..pal.txt_secondary
+        };
+        let slot_bg = Color {
+            a: if pal.is_dark { 0.42 } else { 0.55 },
+            ..pal.bg_input
+        };
+        let inner_border = Color {
+            a: 0.45,
+            ..pal.border_main
+        };
+        return container(
+            column![
+                text("•").size(9).color(dot_color),
+                text("•").size(9).color(dot_color),
+                text("•").size(9).color(dot_color),
+            ]
+            .spacing(2)
+            .align_x(Alignment::Center),
+        )
+        .width(Length::Fixed(12.0))
+        .height(Length::Fixed(72.0))
+        .center_x(Length::Fixed(12.0))
+        .center_y(Length::Fixed(72.0))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(slot_bg)),
+            border: Border {
+                color: inner_border,
+                width: 1.0,
+                radius: Radius::new(6.0),
+            },
+            ..container::Style::default()
+        })
+        .into();
+    }
+
+    let fmt_buttons: [(&'static str, MdFormat); 9] = [
+        ("H1", MdFormat::H1),
+        ("H2", MdFormat::H2),
+        ("B", MdFormat::Bold),
+        ("I", MdFormat::Italic),
+        (">", MdFormat::Quote),
+        ("</>", MdFormat::Code),
+        ("•", MdFormat::Bullet),
+        ("[ ]", MdFormat::Checkbox),
+        ("---", MdFormat::Rule),
+    ];
+
+    let content_alpha = ((t - 0.08) / 0.92).clamp(0.0, 1.0);
+    let mut col = column![].spacing(4.0 * t + 1.0).align_x(Alignment::Center);
+    for (label, fmt) in fmt_buttons {
+        let pal_b = pal.clone();
+        let lbl_color = Color {
+            a: content_alpha,
+            ..pal.txt_primary
+        };
+        col = col.push(
+            button(
+                text(label)
+                    .size(11.5)
+                    .font(FONT_LORA_SEMIBOLD)
+                    .color(lbl_color),
+            )
+            .width(Length::Fill)
+            .padding([5, 6])
+            .style(move |_t, s| {
+                let mut st = pal_b.ghost_btn_style(s);
+                if let Some(Background::Color(c)) = st.background {
+                    st.background = Some(Background::Color(Color {
+                        a: c.a * content_alpha,
+                        ..c
+                    }));
+                }
+                st
+            })
+            .on_press(on_md_format(fmt)),
+        );
+    }
+
+    let capsule_width = 16.0 + 32.0 * t;
+    let radius = 8.0 + 10.0 * t;
+    let bg_alpha = (0.35 + 0.50 * t).clamp(0.0, 0.88);
+    let bg_color = Color {
+        a: bg_alpha,
+        ..pal_style.bg_input
+    };
+    let border_color = Color {
+        a: 0.35 + 0.45 * t,
+        ..pal_style.border_bevel
+    };
+
+    container(col)
+        .width(Length::Fixed(capsule_width))
+        .padding(Padding::from([8.0 * t + 2.0, 5.0 * t + 1.0]))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(bg_color)),
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: Radius::new(radius),
+            },
+            shadow: iced::Shadow {
+                color: Color {
+                    a: 0.24 * t,
+                    ..Color::BLACK
+                },
+                offset: iced::Vector::new(-2.0 * t, 4.0 * t),
+                blur_radius: 14.0 * t,
+            },
+            ..container::Style::default()
+        })
+        .into()
 }

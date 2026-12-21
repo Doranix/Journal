@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Journal"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "chrono",
  "cpal",
@@ -2616,7 +2616,7 @@ dependencies = [
 
 [[package]]
 name = "journal-core"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "chacha20poly1305",
  "chrono",
@@ -2640,7 +2640,7 @@ dependencies = [
 
 [[package]]
 name = "journal-ffi"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "journal-core",
  "tokio",
