@@ -22,6 +22,7 @@ android {
 
     val keystorePath = System.getenv("JOURNAL_KEYSTORE_PATH")
     val hasReleaseSigning = !keystorePath.isNullOrBlank() && file(keystorePath).exists()
+    val isCiRelease = System.getenv("CI") == "true" || System.getenv("REQUIRE_RELEASE_SIGNING") == "true"
 
     signingConfigs {
         if (hasReleaseSigning) {
@@ -44,6 +45,8 @@ android {
             )
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
+            } else if (isCiRelease) {
+                throw GradleException("Release keystore is missing in CI (JOURNAL_KEYSTORE_PATH not set or file not found). Refusing to fall back to debug key.")
             } else {
                 signingConfigs.getByName("debug")
             }
